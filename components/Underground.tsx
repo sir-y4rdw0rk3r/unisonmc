@@ -9,19 +9,28 @@ import {
 } from "./textures";
 import { breakTime, itemFor } from "./items";
 
-// A fixed full-screen canvas that draws the slice of the world behind the
-// current scroll position. Blocks are deterministic, so the world stays put
-// while you scroll — until you dig: hold the mouse on a block to break it.
+// The world behind the page: a vertical slice from the surface to bedrock.
 //
-// Light works like in the game: levels 0–15, dropping by 1 per block
-// (Manhattan distance). Sources: the sky near the surface, a torch at the
-// cursor, the text rooms, and lava, which also animates and throws embers.
+// Performance model:
+// - The whole page's blocks and their static light (sky, text rooms, lava)
+//   are computed once per layout in small typed arrays.
+// - Texels are rendered lazily in chunks of CH block rows into offscreen
+//   canvases, twice: lit ("stat") and full-bright warm ("full").
+// - Each frame only composites: chunk canvases are scaled onto the screen by
+//   the GPU; the torch is the full-bright layer masked by a tiny per-block
+//   alpha map (bilinear-scaled = smooth lighting); lava is drawn from a few
+//   pre-rendered looping frames; cracks, outline and particles on top.
+// - Breaking a block re-renders only the 3×3 blocks around it.
+// - The loop sleeps when nothing moves.
 
 const LAVA = 9;
+const CH = 12; // block rows per chunk
+const MARGIN = 12; // extra columns each side, so off-screen lava can still light the view
 const LIGHT = Array.from({ length: 16 }, (_, l) => Math.max(0.05, Math.pow(0.85, 15 - l)));
 const LAVA_RAMP = ["#5c1000", "#9a2200", "#d14000", "#f06a00", "#ff9a1f", "#ffd24a"].map((h) => [
   parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16),
 ]);
+const LAVA_FRAMES = 16;
 
 function hash(x: number, y: number, s = 0) {
   let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(s, 1442695041)) | 0;
@@ -30,11 +39,16 @@ function hash(x: number, y: number, s = 0) {
   return (h >>> 0) / 4294967296;
 }
 
-function vnoise(x: number, y: number, s = 11) {
-  const xi = Math.floor(x), yi = Math.floor(y);
+function vnoise(x: number, y: number, s = 11, period = 0) {
+  let xi = Math.floor(x), yi = Math.floor(y);
   const xf = x - xi, yf = y - yi;
   const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
-  const a = hash(xi, yi, s), b = hash(xi + 1, yi, s), c = hash(xi, yi + 1, s), d = hash(xi + 1, yi + 1, s);
+  let xj = xi + 1, yj = yi + 1;
+  if (period) {
+    const m = (n: number) => ((n % period) + period) % period;
+    xi = m(xi); yi = m(yi); xj = m(xj); yj = m(yj);
+  }
+  const a = hash(xi, yi, s), b = hash(xj, yi, s), c = hash(xi, yj, s), d = hash(xj, yj, s);
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
@@ -45,7 +59,7 @@ const isTree = (bx: number) => {
   return true;
 };
 
-/** Returns block type * 8 + ore index (before any digging). */
+/** Block type * 8 + ore index, before any digging. */
 function blockAt(bx: number, row: number, s: number, g: Geo, surfaceRow: number): number {
   if (row < s) {
     for (let dx = -2; dx <= 2; dx++) {
@@ -89,7 +103,7 @@ function blockAt(bx: number, row: number, s: number, g: Geo, surfaceRow: number)
   return (deep ? DEEP : STONE) * 8 + ore;
 }
 
-/** 10 crack stages: masks that grow outward from the centre of the block. */
+/** 10 crack stages as small transparent canvases. */
 function buildCracks() {
   let seed = 77;
   const r = () => {
@@ -117,17 +131,49 @@ function buildCracks() {
       }
     }
   return Array.from({ length: 10 }, (_, s) => {
-    const m = new Uint8Array(T * T);
+    const c = document.createElement("canvas");
+    c.width = T;
+    c.height = T;
+    const cx = c.getContext("2d")!;
+    const img = cx.createImageData(T, T);
     const n = Math.round((order.length * (s + 1)) / 10);
-    for (let k = 0; k < n; k++) m[order[k]] = 1;
-    return m;
+    for (let k = 0; k < n; k++) img.data[order[k] * 4 + 3] = 190;
+    cx.putImageData(img, 0, 0);
+    return c;
   });
+}
+
+/** Looping lava animation: LAVA_FRAMES frames of a seamless 4×4-block sheet. */
+function buildLava() {
+  const S = T * 4;
+  const c = document.createElement("canvas");
+  c.width = S * LAVA_FRAMES;
+  c.height = S;
+  const cx = c.getContext("2d")!;
+  const img = cx.createImageData(c.width, S);
+  for (let f = 0; f < LAVA_FRAMES; f++) {
+    const a = (f / LAVA_FRAMES) * Math.PI * 2;
+    const ox = Math.cos(a) * 1.6, oy = Math.sin(a) * 1.6;
+    for (let y = 0; y < S; y++)
+      for (let x = 0; x < S; x++) {
+        // lattice periods (8 and 24 cells over 64 texels) make the sheet tile seamlessly
+        const n = vnoise(x * 0.125 + ox, y * 0.125 + oy, 41, 8) * 0.65 + vnoise(x * 0.375 - oy * 2, y * 0.375 + ox * 2, 42, 24) * 0.35;
+        const col = LAVA_RAMP[Math.max(0, Math.min(5, Math.floor(n * 6.4 - 0.4)))];
+        const o = (y * c.width + f * S + x) * 4;
+        img.data[o] = col[0];
+        img.data[o + 1] = col[1];
+        img.data[o + 2] = col[2];
+        img.data[o + 3] = 255;
+      }
+  }
+  cx.putImageData(img, 0, 0);
+  return { canvas: c, sheet: img.data, width: c.width };
 }
 
 type Rect = { l: number; t: number; r: number; b: number };
 type Particle = { x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; c: number[]; ember: boolean };
+type Chunk = { stat: HTMLCanvasElement; full: HTMLCanvasElement; lava: number[]; tops: number[] };
 
-// Smooth-lighting weights per texel: which neighbour to blend toward and how much.
 const NB = new Int8Array(T), NW = new Float32Array(T);
 for (let i = 0; i < T; i++) {
   const u = (i + 0.5) / T - 0.5;
@@ -135,22 +181,22 @@ for (let i = 0; i < T; i++) {
   NW[i] = Math.abs(u);
 }
 
-const MARGIN = 12; // blocks beyond the screen that can still cast lava light
-
 export default function Underground() {
   const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     const canvas = ref.current!;
     const ctx = canvas.getContext("2d")!;
-    const off = document.createElement("canvas");
-    const octx = off.getContext("2d")!;
+    const tmp = document.createElement("canvas"); // torch layer
+    const tctx = tmp.getContext("2d")!;
+    const mask = document.createElement("canvas"); // per-block torch alpha
+    const mctx = mask.getContext("2d")!;
     const atlas = buildAtlas();
     const cracks = buildCracks();
+    const lava = buildLava();
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const touch = !window.matchMedia("(hover: hover)").matches;
 
-    let img: ImageData | null = null;
     let g: Geo = measure();
     let pockets: Rect[] = [];
     const defaultTorch = () => (touch ? { x: window.innerWidth * 0.5, y: window.innerHeight * 0.35 } : null);
@@ -159,10 +205,18 @@ export default function Underground() {
     let pointerDown = false;
     let mining: { bx: number; row: number; start: number; dur: number; type: number; ore: number } | null = null;
     let particles: Particle[] = [];
-    let lavaTops: { x: number; y: number }[] = [];
     let lavaVisible = false;
+    let visibleTops: number[] = [];
 
-    /* ---------- dug-out blocks, saved per block size ---------- */
+    /* ---------- world state ---------- */
+    let cols = 0, GC = 0, GR = 0, sr = 0;
+    let codes = new Int16Array(0);
+    let light = new Float32Array(0);
+    let warm = new Float32Array(0);
+    let surf = new Int32Array(0);
+    let chunks = new Map<number, Chunk>();
+    const warming = new Set<number>();
+
     let mined = new Set<string>();
     let minedKey = "";
     const loadMined = () => {
@@ -179,6 +233,176 @@ export default function Underground() {
       } catch {}
     };
 
+    const idx = (bx: number, row: number) => bx + MARGIN + Math.max(0, Math.min(GR - 1, row)) * GC;
+
+    const buildWorld = () => {
+      const B = g.B;
+      cols = Math.ceil(window.innerWidth / B) + 1;
+      GC = cols + 2 * MARGIN;
+      GR = Math.ceil(g.bottom / B) + 2;
+      sr = Math.floor(g.surface / B);
+      codes = new Int16Array(GC * GR);
+      surf = new Int32Array(GC);
+      const lavaD = new Int16Array(GC * GR).fill(99);
+      for (let ec = 0; ec < GC; ec++) {
+        const bx = ec - MARGIN;
+        const s = sr + hillOffset(bx);
+        surf[ec] = s;
+        for (let row = 0; row < GR; row++) {
+          const i = ec + row * GC;
+          const code = mined.has(`${bx},${row}`) ? (row < s ? SKY : CAVE) * 8 : blockAt(bx, row, s, g, sr);
+          codes[i] = code;
+          if (code >> 3 === LAVA) lavaD[i] = 0;
+        }
+      }
+      for (let row = 0; row < GR; row++)
+        for (let ec = 0; ec < GC; ec++) {
+          const i = ec + row * GC;
+          if (ec > 0 && lavaD[i - 1] + 1 < lavaD[i]) lavaD[i] = lavaD[i - 1] + 1;
+          if (row > 0 && lavaD[i - GC] + 1 < lavaD[i]) lavaD[i] = lavaD[i - GC] + 1;
+        }
+      for (let row = GR - 1; row >= 0; row--)
+        for (let ec = GC - 1; ec >= 0; ec--) {
+          const i = ec + row * GC;
+          if (ec < GC - 1 && lavaD[i + 1] + 1 < lavaD[i]) lavaD[i] = lavaD[i + 1] + 1;
+          if (row < GR - 1 && lavaD[i + GC] + 1 < lavaD[i]) lavaD[i] = lavaD[i + GC] + 1;
+        }
+      light = new Float32Array(GC * GR);
+      warm = new Float32Array(GC * GR);
+      for (let ec = 0; ec < GC; ec++) {
+        const s = surf[ec];
+        const cx = (ec - MARGIN) * B + B / 2;
+        for (let row = 0; row < GR; row++) {
+          const i = ec + row * GC;
+          const type = codes[i] >> 3;
+          let base = type === SKY || type === LOG || type === LEAVES ? 15 : Math.max(1, 15 - (row - s) * 2);
+          if (base < 15) {
+            const cy = row * B + B / 2;
+            for (const p of pockets) {
+              const dx = Math.max(p.l - cx, 0, cx - p.r) / B;
+              const dy = Math.max(p.t - cy, 0, cy - p.b) / B;
+              const v = 10 - Math.floor(dx) - Math.floor(dy);
+              if (v > base) base = v;
+            }
+          }
+          const ll = 15 - lavaD[i];
+          light[i] = LIGHT[Math.min(15, Math.max(base, ll, 0))];
+          warm[i] = ll > 0 && ll >= base ? (ll / 15) * 1.5 : 0;
+        }
+      }
+      chunks = new Map();
+    };
+
+    /** Render texels for blocks [c0,c1) × [r0,r1) into two ImageData (lit and full-bright). */
+    const renderRegion = (c0: number, c1: number, r0: number, r1: number) => {
+      const w = (c1 - c0) * T, h = (r1 - r0) * T;
+      const stat = new ImageData(w, h), full = new ImageData(w, h);
+      const sd = stat.data, fd = full.data;
+      const B = g.B;
+      for (let row = r0; row < r1; row++) {
+        const rowUp = Math.max(0, row - 1), rowDn = Math.min(GR - 1, row + 1);
+        for (let c = c0; c < c1; c++) {
+          const li = c + MARGIN + row * GC;
+          const code = codes[li];
+          const type = code >> 3, ore = code & 7;
+          let tex: Tex | null = null;
+          let dm = 1;
+          if (type === CAVE) {
+            const depth = row - surf[c + MARGIN];
+            const wall = depth < 4 ? DIRT : depthFraction(row * B + B / 2, g) > 0.5 ? DEEP : STONE;
+            tex = atlas.blocks[wall][0];
+            dm = 0.38;
+          } else if (type !== SKY && type !== LAVA) {
+            const plain = !ore && (type === STONE || type === DEEP || type === DIRT || type === GRASS);
+            const v = plain ? 0 : Math.floor(hash(c, row, 13) * VARIANTS);
+            tex = ore ? atlas.ores[type][ore][v] : atlas.blocks[type][v];
+          }
+          for (let j = 0; j < T; j++) {
+            const gy = row * T + j;
+            const o0 = ((row - r0) * T + j) * w * 4 + (c - c0) * T * 4;
+            if (type === SKY) {
+              const tt = Math.min(1, Math.max(0, (gy * (B / T)) / Math.max(1, g.surface)));
+              const r_ = 7 + 50 * tt, g_ = 10 + 34 * tt, b_ = 28 + 80 * tt;
+              for (let i = 0; i < T; i++) {
+                const o = o0 + i * 4;
+                const star = tt < 0.85 && hash(c * T + i, gy, 21) < 0.0011;
+                sd[o] = fd[o] = star ? 225 : r_;
+                sd[o + 1] = fd[o + 1] = star ? 232 : g_;
+                sd[o + 2] = fd[o + 2] = star ? 255 : b_;
+                sd[o + 3] = fd[o + 3] = 255;
+              }
+              continue;
+            }
+            if (type === LAVA) {
+              const sy = ((row & 3) * T + j) * lava.width * 4;
+              for (let i = 0; i < T; i++) {
+                const so = sy + ((c & 3) * T + i) * 4, o = o0 + i * 4;
+                sd[o] = fd[o] = lava.sheet[so];
+                sd[o + 1] = fd[o + 1] = lava.sheet[so + 1];
+                sd[o + 2] = fd[o + 2] = lava.sheet[so + 2];
+                sd[o + 3] = fd[o + 3] = 255;
+              }
+              continue;
+            }
+            const lv = (NB[j] < 0 ? rowUp : rowDn) * GC + c + MARGIN, wv = NW[j];
+            for (let i = 0; i < T; i++) {
+              const nb = NB[i], wu = NW[i];
+              const k = ((light[li] * (1 - wu) + light[li + nb] * wu) * (1 - wv) + (light[lv] * (1 - wu) + light[lv + nb] * wu) * wv) * dm;
+              const wm = Math.min(1.4, (warm[li] * (1 - wu) + warm[li + nb] * wu) * (1 - wv) + (warm[lv] * (1 - wu) + warm[lv + nb] * wu) * wv);
+              const ti = (j * T + i) * 3, o = o0 + i * 4;
+              const tr = tex![ti], tg = tex![ti + 1], tb = tex![ti + 2];
+              sd[o] = tr * k * (1 + 0.24 * wm);
+              sd[o + 1] = tg * k * (1 + 0.04 * wm);
+              sd[o + 2] = tb * k * (1 - 0.3 * wm);
+              sd[o + 3] = 255;
+              fd[o] = tr * dm * 1.17;
+              fd[o + 1] = tg * dm * 1.03;
+              fd[o + 2] = tb * dm * 0.79;
+              fd[o + 3] = 255;
+            }
+          }
+        }
+      }
+      return { stat, full };
+    };
+
+    const getChunk = (ci: number) => {
+      let ch = chunks.get(ci);
+      if (ch) return ch;
+      const r0 = ci * CH, r1 = Math.min(GR, r0 + CH);
+      const stat = document.createElement("canvas"), full = document.createElement("canvas");
+      stat.width = full.width = cols * T;
+      stat.height = full.height = CH * T;
+      const out: Chunk = { stat, full, lava: [], tops: [] };
+      if (r1 > r0) {
+        const { stat: s, full: f } = renderRegion(0, cols, r0, r1);
+        stat.getContext("2d")!.putImageData(s, 0, 0);
+        full.getContext("2d")!.putImageData(f, 0, 0);
+        for (let row = r0; row < r1; row++)
+          for (let c = 0; c < cols; c++)
+            if (codes[c + MARGIN + row * GC] >> 3 === LAVA) {
+              out.lava.push(c, row);
+              if (row === 0 || codes[c + MARGIN + (row - 1) * GC] >> 3 !== LAVA) out.tops.push(c, row);
+            }
+      }
+      chunks.set(ci, out);
+      return out;
+    };
+
+    /** Re-render the 3×3 blocks around (bx,row) in any chunk already built. */
+    const refreshAround = (bx: number, row: number) => {
+      const c0 = Math.max(0, bx - 1), c1 = Math.min(cols, bx + 2);
+      const r0 = Math.max(0, row - 1), r1 = Math.min(GR, row + 2);
+      for (let ci = Math.floor(r0 / CH); ci <= Math.floor((r1 - 1) / CH); ci++) {
+        const ch = chunks.get(ci);
+        if (!ch) continue;
+        const a = Math.max(r0, ci * CH), b = Math.min(r1, ci * CH + CH);
+        const { stat, full } = renderRegion(c0, c1, a, b);
+        ch.stat.getContext("2d")!.putImageData(stat, c0 * T, (a - ci * CH) * T);
+        ch.full.getContext("2d")!.putImageData(full, c0 * T, (a - ci * CH) * T);
+      }
+    };
+
     const remeasure = () => {
       const prevB = g.B;
       g = measure();
@@ -187,188 +411,132 @@ export default function Underground() {
         const r = el.getBoundingClientRect();
         return { l: r.left, r: r.right, t: r.top + window.scrollY, b: r.bottom + window.scrollY };
       });
+      buildWorld();
     };
 
-    const surfaceRow = () => Math.floor(g.surface / g.B);
-    const codeAt = (bx: number, row: number) => {
-      const sr = surfaceRow();
-      const s = sr + hillOffset(bx);
-      if (mined.has(`${bx},${row}`)) return (row < s ? SKY : CAVE) * 8;
-      return blockAt(bx, row, s, g, sr);
-    };
-
-    /* ---------- rendering ---------- */
-    const render = (now: number) => {
-      const t = reduce ? 0 : now / 1000;
+    /* ---------- compositing (cheap, every frame) ---------- */
+    const composite = (now: number) => {
       const W = window.innerWidth, H = window.innerHeight, B = g.B;
       if (canvas.width !== W || canvas.height !== H) {
         canvas.width = W;
         canvas.height = H;
       }
-      const cols = Math.ceil(W / B) + 1, rows = Math.ceil(H / B) + 2;
-      const iw = cols * T, ih = rows * T;
-      if (!img || img.width !== iw || img.height !== ih) {
-        off.width = iw;
-        off.height = ih;
-        img = octx.createImageData(iw, ih);
+      if (tmp.width !== W || tmp.height !== H) {
+        tmp.width = W;
+        tmp.height = H;
       }
-      const d = img.data;
       const scrollY = window.scrollY;
-      const row0 = Math.floor(scrollY / B);
-      const sr = surfaceRow();
-      const tb = torch ? { bx: Math.floor(torch.x / B), row: Math.floor((torch.y + scrollY) / B) } : null;
-
-      // 1. Blocks in an extended grid (lava off-screen still lights the view)
-      const M = MARGIN, EW = cols + 2 * M, EH = rows + 2 * M;
-      const codes = new Int16Array(EW * EH);
-      const lavaD = new Int16Array(EW * EH).fill(99);
-      const surf = new Int32Array(EW);
-      for (let ec = 0; ec < EW; ec++) {
-        const bx = ec - M;
-        const s = sr + hillOffset(bx);
-        surf[ec] = s;
-        for (let er = 0; er < EH; er++) {
-          const row = row0 + er - M;
-          const code = mined.has(`${bx},${row}`) ? (row < s ? SKY : CAVE) * 8 : blockAt(bx, row, s, g, sr);
-          codes[ec + er * EW] = code;
-          if (code >> 3 === LAVA) lavaD[ec + er * EW] = 0;
-        }
-      }
-      // Manhattan distance to the nearest lava (two-pass sweep)
-      for (let er = 0; er < EH; er++)
-        for (let ec = 0; ec < EW; ec++) {
-          const i = ec + er * EW;
-          if (ec > 0) lavaD[i] = Math.min(lavaD[i], lavaD[i - 1] + 1);
-          if (er > 0) lavaD[i] = Math.min(lavaD[i], lavaD[i - EW] + 1);
-        }
-      for (let er = EH - 1; er >= 0; er--)
-        for (let ec = EW - 1; ec >= 0; ec--) {
-          const i = ec + er * EW;
-          if (ec < EW - 1) lavaD[i] = Math.min(lavaD[i], lavaD[i + 1] + 1);
-          if (er < EH - 1) lavaD[i] = Math.min(lavaD[i], lavaD[i + EW] + 1);
-        }
-
-      // 2. Light for the visible grid plus a 1-block border
-      const LW = cols + 2, LH = rows + 2;
-      const light = new Float32Array(LW * LH);
-      const warm = new Float32Array(LW * LH);
-      for (let c = -1; c <= cols; c++) {
-        const ec = c + M, bx = c;
-        const s = surf[ec];
-        const cx = bx * B + B / 2;
-        for (let r = -1; r <= rows; r++) {
-          const er = r + M, row = row0 + r;
-          const type = codes[ec + er * EW] >> 3;
-          const cy = row * B + B / 2;
-          let base = type === SKY || type === LOG || type === LEAVES ? 15 : Math.max(1, 15 - (row - s) * 2);
-          if (base < 15)
-            for (const p of pockets) {
-              const dx = Math.max(p.l - cx, 0, cx - p.r) / B;
-              const dy = Math.max(p.t - cy, 0, cy - p.b) / B;
-              base = Math.max(base, 10 - Math.floor(dx) - Math.floor(dy));
-            }
-          const tl = tb ? 14 - Math.abs(tb.bx - bx) - Math.abs(tb.row - row) : 0;
-          const ll = 15 - lavaD[ec + er * EW];
-          const l = Math.min(15, Math.max(base, tl, ll));
-          const li = c + 1 + (r + 1) * LW;
-          light[li] = LIGHT[Math.max(0, l)];
-          warm[li] = Math.max(tl > 0 && tl >= base ? tl / 14 : 0, ll > 0 && ll >= base ? (ll / 15) * 1.5 : 0);
-        }
-      }
-
-      // 3. Texels
-      lavaTops = [];
-      lavaVisible = false;
-      const mk = mining && mining.bx >= 0 && mining.bx < cols && mining.row >= row0 && mining.row < row0 + rows ? mining : null;
-      const stage = mk ? Math.min(9, Math.floor(((now - mk.start) / mk.dur) * 10)) : -1;
-      for (let r = 0; r < rows; r++) {
-        const row = row0 + r;
-        for (let c = 0; c < cols; c++) {
-          const bx = c;
-          const code = codes[c + M + (r + M) * EW];
-          const type = code >> 3, ore = code & 7;
-          const li = c + 1 + (r + 1) * LW;
-          const v = !ore && (type === STONE || type === DEEP || type === DIRT || type === GRASS) ? 0 : Math.floor(hash(bx, row, 13) * VARIANTS);
-          let tex: Tex | null = null;
-          let dm = 1;
-          if (type === CAVE) {
-            const depth = row - surf[c + M];
-            const wall = depth < 4 ? DIRT : depthFraction(row * B + B / 2, g) > 0.5 ? DEEP : STONE;
-            tex = atlas.blocks[wall][0];
-            dm = 0.38;
-          } else if (type !== SKY && type !== LAVA) {
-            tex = ore ? atlas.ores[type][ore][v] : atlas.blocks[type][v];
-          }
-          if (type === LAVA) {
-            lavaVisible = true;
-            if (codes[c + M + (r + M - 1) * EW] >> 3 !== LAVA) lavaTops.push({ x: bx * B, y: row * B });
-          }
-          const crack = mk && mk.bx === bx && mk.row === row && stage >= 0 ? cracks[stage] : null;
-
-          for (let j = 0; j < T; j++) {
-            const gy = row * T + j;
-            const o0 = ((r * T + j) * iw + c * T) * 4;
-            if (type === SKY) {
-              const tt = Math.min(1, Math.max(0, (gy * (B / T)) / Math.max(1, g.surface)));
-              const sr_ = 7 + 50 * tt, sg = 10 + 34 * tt, sb = 28 + 80 * tt;
-              for (let i = 0; i < T; i++) {
-                const o = o0 + i * 4;
-                const star = tt < 0.85 && hash(c * T + i, gy, 21) < 0.0011;
-                d[o] = star ? 225 : sr_;
-                d[o + 1] = star ? 232 : sg;
-                d[o + 2] = star ? 255 : sb;
-                d[o + 3] = 255;
-              }
-              continue;
-            }
-            if (type === LAVA) {
-              for (let i = 0; i < T; i++) {
-                const gx = bx * T + i;
-                const n = vnoise(gx * 0.16 + t * 0.5, gy * 0.16 - t * 0.22, 41) * 0.65 + vnoise(gx * 0.45 - t * 0.8, gy * 0.45, 42) * 0.35;
-                const col = LAVA_RAMP[Math.max(0, Math.min(5, Math.floor(n * 6.4 - 0.4)))];
-                const o = o0 + i * 4;
-                d[o] = col[0];
-                d[o + 1] = col[1];
-                d[o + 2] = col[2];
-                d[o + 3] = 255;
-              }
-              continue;
-            }
-            const lv = li + NB[j] * LW, wv = NW[j];
-            for (let i = 0; i < T; i++) {
-              const lh = li + NB[i], wu = NW[i];
-              const l0 = light[li] * (1 - wu) + light[lh] * wu;
-              const l1 = light[lv] * (1 - wu) + light[lv + NB[i]] * wu;
-              let k = (l0 * (1 - wv) + l1 * wv) * dm;
-              const w0 = warm[li] * (1 - wu) + warm[lh] * wu;
-              const w1 = warm[lv] * (1 - wu) + warm[lv + NB[i]] * wu;
-              const w = Math.min(1.4, w0 * (1 - wv) + w1 * wv);
-              if (crack && crack[j * T + i]) k *= 0.3;
-              const ti = (j * T + i) * 3;
-              const o = o0 + i * 4;
-              d[o] = tex![ti] * k * (1 + 0.24 * w);
-              d[o + 1] = tex![ti + 1] * k * (1 + 0.04 * w);
-              d[o + 2] = tex![ti + 2] * k * (1 - 0.3 * w);
-              d[o + 3] = 255;
-            }
-          }
-        }
-      }
-      octx.putImageData(img, 0, 0);
+      const row0 = Math.floor(scrollY / B), row1 = Math.floor((scrollY + H) / B);
+      const ci0 = Math.floor(row0 / CH), ci1 = Math.floor(row1 / CH);
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(off, 0, row0 * B - scrollY, cols * B, rows * B);
+      ctx.fillStyle = "#07080f";
+      ctx.fillRect(0, 0, W, H);
 
-      // Selection outline on the block under the cursor
+      lavaVisible = false;
+      visibleTops = [];
+      const vis: Chunk[] = [];
+      for (let ci = ci0; ci <= ci1; ci++) {
+        const ch = getChunk(ci);
+        vis.push(ch);
+        ctx.drawImage(ch.stat, 0, ci * CH * B - scrollY, cols * B, CH * B);
+      }
+
+      // Torch: full-bright layer through a smooth per-block alpha mask
+      if (torch) {
+        const R = 14;
+        const tbx = Math.floor(torch.x / B), trow = Math.floor((torch.y + scrollY) / B);
+        const bx0 = Math.max(-1, tbx - R), bx1 = Math.min(cols, tbx + R);
+        const ry0 = Math.max(row0 - 1, trow - R), ry1 = Math.min(row1 + 1, trow + R);
+        const mw = bx1 - bx0 + 1, mh = ry1 - ry0 + 1;
+        if (mw > 0 && mh > 0) {
+          if (mask.width < mw || mask.height < mh) {
+            mask.width = Math.max(mask.width, mw);
+            mask.height = Math.max(mask.height, mh);
+          }
+          const mimg = mctx.createImageData(mw, mh);
+          const md = mimg.data;
+          for (let y = 0; y < mh; y++)
+            for (let x = 0; x < mw; x++) {
+              const bx = bx0 + x, row = ry0 + y;
+              const tl = 14 - Math.abs(bx - tbx) - Math.abs(row - trow);
+              const o = (y * mw + x) * 4;
+              md[o] = md[o + 1] = md[o + 2] = 255;
+              if (tl <= 0 || row < 0 || row >= GR) continue;
+              const ls = light[idx(Math.max(-MARGIN, Math.min(cols + MARGIN - 1, bx)), row)];
+              const lt = LIGHT[tl];
+              md[o + 3] = lt > ls ? ((lt - ls) / (1 - ls + 1e-6)) * 255 : 0;
+            }
+          mctx.clearRect(0, 0, mask.width, mask.height);
+          mctx.putImageData(mimg, 0, 0);
+
+          const px0 = Math.max(0, bx0 * B), py0 = Math.max(0, ry0 * B - scrollY);
+          const px1 = Math.min(W, (bx1 + 1) * B), py1 = Math.min(H, (ry1 + 1) * B - scrollY);
+          const rw = px1 - px0, rh = py1 - py0;
+          if (rw > 0 && rh > 0) {
+            tctx.globalCompositeOperation = "source-over";
+            tctx.clearRect(px0, py0, rw, rh);
+            tctx.save();
+            tctx.beginPath();
+            tctx.rect(px0, py0, rw, rh);
+            tctx.clip();
+            tctx.imageSmoothingEnabled = false;
+            for (let ci = ci0; ci <= ci1; ci++) tctx.drawImage(vis[ci - ci0].full, 0, ci * CH * B - scrollY, cols * B, CH * B);
+            tctx.globalCompositeOperation = "destination-in";
+            tctx.imageSmoothingEnabled = true;
+            // mask pixel centres sit on block centres, so bilinear scaling = smooth light
+            tctx.drawImage(mask, 0, 0, mw, mh, bx0 * B, ry0 * B - scrollY, mw * B, mh * B);
+            tctx.restore();
+            tctx.globalCompositeOperation = "source-over";
+            ctx.drawImage(tmp, px0, py0, rw, rh, px0, py0, rw, rh);
+          }
+        }
+      }
+
+      // Lava: animated frames on top (it is its own light source)
+      const frame = reduce ? 0 : Math.floor(now / 90) % LAVA_FRAMES;
+      const S = T * 4;
+      for (const ch of vis) {
+        for (let k = 0; k < ch.lava.length; k += 2) {
+          const c = ch.lava[k], row = ch.lava[k + 1];
+          if (row < row0 - 1 || row > row1 + 1) continue;
+          lavaVisible = true;
+          ctx.drawImage(lava.canvas, frame * S + (c & 3) * T, (row & 3) * T, T, T, c * B, row * B - scrollY, B, B);
+        }
+        for (let k = 0; k < ch.tops.length; k += 2) {
+          const row = ch.tops[k + 1];
+          if (row >= row0 && row <= row1) visibleTops.push(ch.tops[k] * B, row * B);
+        }
+      }
+
+      // Warm up the next chunks while idle, so scrolling never waits on a render
+      const ahead = [ci1 + 1, ci0 - 1].filter((ci) => ci >= 0 && ci * CH < GR && !chunks.has(ci) && !warming.has(ci));
+      if (ahead.length) {
+        ahead.forEach((ci) => warming.add(ci));
+        const idle = (window as unknown as { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback;
+        (idle ?? ((cb: () => void) => setTimeout(cb, 30)))(() =>
+          ahead.forEach((ci) => {
+            warming.delete(ci);
+            getChunk(ci);
+          }),
+        );
+      }
+
+      // Cracks on the block being mined
+      if (mining) {
+        const stage = Math.min(9, Math.floor(((now - mining.start) / mining.dur) * 10));
+        if (stage >= 0) ctx.drawImage(cracks[stage], mining.bx * B, mining.row * B - scrollY, B, B);
+      }
+
+      // Selection outline
       if (hover && !touch) {
-        const code = codeAt(hover.bx, hover.row);
-        if (breakTime(code >> 3, code & 7) > 0) {
+        const code = codes[idx(hover.bx, hover.row)];
+        if (hover.bx >= 0 && hover.bx < cols && breakTime(code >> 3, code & 7) > 0) {
           ctx.strokeStyle = "rgba(0,0,0,.75)";
           ctx.lineWidth = 2;
           ctx.strokeRect(hover.bx * B + 1, hover.row * B - scrollY + 1, B - 2, B - 2);
         }
       }
 
-      // Particles
       for (const p of particles) {
         const a = Math.max(0, p.life / p.max);
         ctx.globalAlpha = p.ember ? a : Math.min(1, a * 1.6);
@@ -384,7 +552,8 @@ export default function Underground() {
 
     const tryStartMining = (x: number, y: number, now: number) => {
       const { bx, row } = blockUnder(x, y);
-      const code = codeAt(bx, row);
+      if (bx < 0 || bx >= cols || row < 0 || row >= GR) return void (mining = null);
+      const code = codes[idx(bx, row)];
       const type = code >> 3, ore = code & 7;
       const dur = breakTime(type, ore);
       if (dur === 0) return void (mining = null);
@@ -400,9 +569,12 @@ export default function Underground() {
     const breakBlock = (m: NonNullable<typeof mining>) => {
       mined.add(`${m.bx},${m.row}`);
       saveMined();
+      const i = idx(m.bx, m.row);
+      codes[i] = (m.row < surf[m.bx + MARGIN] ? SKY : CAVE) * 8;
+      refreshAround(m.bx, m.row);
       const B = g.B;
       const tex = m.ore ? atlas.ores[m.type][m.ore][0] : atlas.blocks[m.type][0];
-      for (let k = 0; k < 16; k++) {
+      for (let k = 0; k < 14; k++) {
         const ti = Math.floor(Math.random() * T * T) * 3;
         particles.push({
           x: m.bx * B + Math.random() * B,
@@ -416,10 +588,9 @@ export default function Underground() {
           ember: false,
         });
       }
-      const item = itemFor(m.type, m.ore);
       window.dispatchEvent(
         new CustomEvent("unison:loot", {
-          detail: { item, x: m.bx * B + B / 2, y: m.row * B + B / 2 - window.scrollY },
+          detail: { item: itemFor(m.type, m.ore), x: m.bx * B + B / 2, y: m.row * B + B / 2 - window.scrollY },
         }),
       );
     };
@@ -431,12 +602,11 @@ export default function Underground() {
         breakBlock(m);
         if (pointerDown && torch) tryStartMining(torch.x, torch.y, now);
       }
-      // embers from lava
-      if (!reduce && lavaTops.length && Math.random() < dt * Math.min(6, lavaTops.length * 0.4)) {
-        const top = lavaTops[Math.floor(Math.random() * lavaTops.length)];
+      if (!reduce && visibleTops.length && Math.random() < dt * Math.min(6, visibleTops.length * 0.2)) {
+        const k = Math.floor(Math.random() * (visibleTops.length / 2)) * 2;
         particles.push({
-          x: top.x + Math.random() * g.B,
-          y: top.y,
+          x: visibleTops[k] + Math.random() * g.B,
+          y: visibleTops[k + 1],
           vx: (Math.random() - 0.5) * 20,
           vy: -40 - Math.random() * 50,
           life: 1 + Math.random(),
@@ -446,16 +616,18 @@ export default function Underground() {
           ember: true,
         });
       }
-      for (const p of particles) {
-        p.life -= dt;
-        p.vy += (p.ember ? -15 : 900) * dt;
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
+      if (particles.length) {
+        for (const p of particles) {
+          p.life -= dt;
+          p.vy += (p.ember ? -15 : 900) * dt;
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+        }
+        particles = particles.filter((p) => p.life > 0);
       }
-      particles = particles.filter((p) => p.life > 0);
     };
 
-    /* ---------- loop: runs only while something is moving ---------- */
+    /* ---------- loop: only while something moves ---------- */
     let looping = false, dirty = true, lastT = 0, lastRender = 0;
     const tick = (now: number) => {
       const dt = Math.min(0.05, (now - lastT) / 1000);
@@ -463,8 +635,8 @@ export default function Underground() {
       step(now, dt);
       const active = !!mining || particles.length > 0;
       const lavaAnim = lavaVisible && !reduce;
-      if (dirty || active || (lavaAnim && now - lastRender > 66)) {
-        render(now);
+      if (dirty || active || (lavaAnim && now - lastRender > 85)) {
+        composite(now);
         lastRender = now;
         dirty = false;
       }
@@ -514,22 +686,30 @@ export default function Underground() {
       onUp();
     };
     const onScroll = () => {
-      if (torch) hover = hover ? blockUnder(torch.x, torch.y) : null;
-      if (pointerDown && torch) mining = null;
+      if (torch && hover) hover = blockUnder(torch.x, torch.y);
+      if (pointerDown) mining = null;
       kick();
     };
+    let resizeTimer = 0;
     const onResize = () => {
-      remeasure();
-      kick();
+      clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        const prev = { b: g.bottom, s: g.surface, B: g.B, w: cols };
+        const next = measure();
+        const w = Math.ceil(window.innerWidth / next.B) + 1;
+        // Rebuild only when the world itself changes, not on every tiny reflow.
+        if (Math.abs(next.bottom - prev.b) > 4 || Math.abs(next.surface - prev.s) > 4 || next.B !== prev.B || w !== prev.w) remeasure();
+        kick();
+      }, 150);
     };
     const onReset = () => {
       mined.clear();
       saveMined();
+      buildWorld();
       kick();
     };
 
     remeasure();
-    render(performance.now());
     kick();
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("pointermove", onMove, { passive: true });
@@ -541,7 +721,10 @@ export default function Underground() {
     window.addEventListener("unison:reset", onReset);
     const ro = new ResizeObserver(onResize);
     ro.observe(document.body);
-    document.fonts?.ready.then(onResize);
+    document.fonts?.ready.then(() => {
+      remeasure();
+      kick();
+    });
 
     return () => {
       window.removeEventListener("scroll", onScroll);
@@ -553,6 +736,7 @@ export default function Underground() {
       window.removeEventListener("resize", onResize);
       window.removeEventListener("unison:reset", onReset);
       ro.disconnect();
+      clearTimeout(resizeTimer);
     };
   }, []);
 

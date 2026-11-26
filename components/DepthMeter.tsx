@@ -16,9 +16,13 @@ export default function DepthMeter({ sections }: { sections: Section[] }) {
 
   useEffect(() => {
     let tops: { id: string; top: number }[] = [];
+    let g = measure();
+    let lastElsh = -1;
+    let raf = 0;
+    const shaft = document.querySelector<HTMLElement>(".shaft");
 
     const remeasure = () => {
-      const g = measure();
+      g = measure();
       const m: Record<string, number> = {};
       tops = sections
         .map((s) => {
@@ -37,28 +41,45 @@ export default function DepthMeter({ sections }: { sections: Section[] }) {
       update();
     };
 
+    // Runs at most once per frame and touches no layout: geometry is cached.
     const update = () => {
-      const g = measure();
+      raf = 0;
       const mid = window.scrollY + window.innerHeight * 0.5;
       setY(worldY(mid, g));
       setLayer(layerOf(mid, g));
       // Heading letters change their element shape the deeper you dig.
-      document.documentElement.style.setProperty("--elsh", (2 + depthFraction(mid, g) * 14).toFixed(2));
+      // Whole steps only, scoped to the shaft, so styles recalc ~14 times per page.
+      const elsh = Math.round(2 + depthFraction(mid, g) * 14);
+      if (elsh !== lastElsh && shaft) {
+        lastElsh = elsh;
+        shaft.style.setProperty("--elsh", String(elsh));
+      }
       let cur = "";
       for (const t of tops) if (t.top <= mid) cur = t.id;
       setActive(cur);
     };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(update);
+    };
+
+    let timer = 0;
+    const onResize = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(remeasure, 150);
+    };
 
     remeasure();
-    window.addEventListener("scroll", update, { passive: true });
-    window.addEventListener("resize", remeasure);
-    const ro = new ResizeObserver(remeasure);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onResize);
+    const ro = new ResizeObserver(onResize);
     ro.observe(document.body);
     document.fonts?.ready.then(remeasure);
     return () => {
-      window.removeEventListener("scroll", update);
-      window.removeEventListener("resize", remeasure);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onResize);
       ro.disconnect();
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
     };
   }, [sections]);
 
