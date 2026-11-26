@@ -3,45 +3,14 @@
 import { useEffect, useState } from "react";
 import { commandGroups, site } from "@/lib/content";
 
-/* ---------- Nav with mobile burger ---------- */
-export function Nav() {
-  const [open, setOpen] = useState(false);
-  const links = [
-    ["#about", "О сервере"],
-    ["#join", "Как зайти"],
-    ["#commands", "Команды"],
-    ["#rules", "Правила"],
-    ["#faq", "Вопросы"],
-  ];
-  return (
-    <header className="nav" id="top">
-      <div className="wrap nav__inner">
-        <a href="#top" className="logo">
-          <span className="logo__cube" aria-hidden="true" />
-          <span>UNISON<b>MC</b></span>
-        </a>
-        <nav className={`nav__links${open ? " open" : ""}`}>
-          {links.map(([href, label]) => (
-            <a key={href} href={href} onClick={() => setOpen(false)}>{label}</a>
-          ))}
-        </nav>
-        <a className="btn btn--small btn--discord" href={site.links.discord}>Discord</a>
-        <button className="nav__burger" aria-label="Меню" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span /><span /><span />
-        </button>
-      </div>
-    </header>
-  );
-}
-
 /* ---------- IP box + live server status ---------- */
 type Status =
   | { state: "loading" }
-  | { state: "online"; online: number; max: number; version?: string }
+  | { state: "online"; online: number; max: number }
   | { state: "offline" };
 
 export function IpAndStatus() {
-  const [toast, setToast] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [status, setStatus] = useState<Status>({ state: "loading" });
 
   useEffect(() => {
@@ -54,7 +23,7 @@ export function IpAndStatus() {
         clearTimeout(timer);
         const d = await res.json();
         if (!alive) return;
-        if (d.online) setStatus({ state: "online", online: d.players?.online ?? 0, max: d.players?.max ?? site.slots, version: d.version });
+        if (d.online) setStatus({ state: "online", online: d.players?.online ?? 0, max: d.players?.max ?? site.slots });
         else setStatus({ state: "offline" });
       } catch {
         if (alive) setStatus({ state: "offline" });
@@ -62,7 +31,10 @@ export function IpAndStatus() {
     };
     load();
     const id = setInterval(load, 60_000);
-    return () => { alive = false; clearInterval(id); };
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
   }, []);
 
   const copy = async () => {
@@ -76,28 +48,26 @@ export function IpAndStatus() {
       document.execCommand("copy");
       t.remove();
     }
-    setToast(true);
-    setTimeout(() => setToast(false), 1800);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
   };
 
   const text =
-    status.state === "loading" ? "Проверяю сервер…"
-    : status.state === "online" ? `Онлайн ${status.online} из ${status.max}`
-    : "Сервер выключен";
+    status.state === "loading" ? "проверяю сервер…"
+    : status.state === "online" ? `онлайн ${status.online} из ${status.max}`
+    : "сервер выключен";
 
   return (
-    <>
-      <div className="ip">
-        <span className="ip__label">IP</span>
-        <code className="ip__value">{site.ip}</code>
-        <button className="ip__copy" onClick={copy}>Копировать</button>
-      </div>
-      <div className="status" data-state={status.state} aria-live="polite">
+    <div className="join">
+      <button className="ip" onClick={copy} aria-label={`Скопировать адрес ${site.ip}`}>
+        <span className="ip__value">{site.ip}</span>
+        <span className="ip__hint">{copied ? "скопировано" : "нажми, чтобы скопировать"}</span>
+      </button>
+      <p className="status" data-state={status.state} aria-live="polite">
         <span className="status__dot" />
-        <span className="status__text">{text}</span>
-      </div>
-      <div className={`toast${toast ? " show" : ""}`} role="status">Скопировано</div>
-    </>
+        {text}
+      </p>
+    </div>
   );
 }
 
@@ -115,25 +85,26 @@ export function Countdown() {
   const diff = now === null ? 0 : Math.max(0, target - now);
   const started = now !== null && diff === 0;
   const parts = [
-    [Math.floor(diff / 864e5), "дн"],
+    [Math.floor(diff / 864e5), "д"],
     [Math.floor(diff / 36e5) % 24, "ч"],
-    [Math.floor(diff / 6e4) % 60, "мин"],
-    [Math.floor(diff / 1e3) % 60, "сек"],
+    [Math.floor(diff / 6e4) % 60, "м"],
+    [Math.floor(diff / 1e3) % 60, "с"],
   ] as const;
   const date = new Date(target).toLocaleDateString("ru-RU", { day: "numeric", month: "long", timeZone: "Asia/Almaty" });
 
   return (
     <div className="countdown">
-      <p className="countdown__label">{started ? "Сервер открыт" : "До открытия"}</p>
-      <div className="countdown__grid">
-        {parts.map(([v, l]) => (
-          <div key={l}>
-            <b suppressHydrationWarning>{now === null ? "--" : String(v).padStart(2, "0")}</b>
-            <span>{l}</span>
-          </div>
-        ))}
-      </div>
-      <p className="countdown__note">{started ? site.ip : `${date}, 18:00`}</p>
+      <p className="countdown__label">{started ? "сервер открыт" : `открытие ${date}, 18:00`}</p>
+      {!started && (
+        <p className="countdown__time" suppressHydrationWarning>
+          {parts.map(([v, l]) => (
+            <span key={l}>
+              <b>{now === null ? "--" : String(v).padStart(2, "0")}</b>
+              {l}
+            </span>
+          ))}
+        </p>
+      )}
     </div>
   );
 }

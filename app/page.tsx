@@ -1,89 +1,108 @@
 import PixelIcon from "@/components/PixelIcon";
-import WorldCanvas from "@/components/WorldCanvas";
-import { CommandTabs, Countdown, IpAndStatus, Nav } from "@/components/Interactive";
+import Underground from "@/components/Underground";
+import DepthMeter from "@/components/DepthMeter";
+import { CommandTabs, Countdown, IpAndStatus } from "@/components/Interactive";
 import { chatDemo, facts, faq, features, rules, site } from "@/lib/content";
+
+const sections = [
+  { id: "about", label: "сервер" },
+  { id: "features", label: "что есть" },
+  { id: "join", label: "как зайти" },
+  { id: "commands", label: "команды" },
+  { id: "rules", label: "правила" },
+  { id: "faq", label: "вопросы" },
+];
 
 export default function Home() {
   return (
     <>
-      <Nav />
+      <Underground />
+      <DepthMeter sections={sections} />
 
-      <section className="hero">
-        <WorldCanvas />
-        <div className="hero__shade" />
-        <div className="wrap hero__content">
+      <header className="hero" id="hero">
+        <div className="topbar">
+          <span className="logo">UNISON<b>MC</b></span>
+          <nav>
+            <a href={site.links.discord}>Discord</a>
+            <a href={site.links.telegram}>Telegram</a>
+          </nav>
+        </div>
+        <div className="hero__content">
           <h1 className="hero__title">UNISON<span>MC</span></h1>
-          <p className="hero__sub">Ванильный Minecraft-сервер для учеников NIS Костанай</p>
+          <p className="hero__sub">Ванильный сервер NIS Костанай. 30 мест, один мир.</p>
           <IpAndStatus />
-          <div className="hero__cta">
-            <a href="#join" className="btn btn--primary">Как зайти</a>
-            <a href="#rules" className="link">Правила</a>
-          </div>
         </div>
-      </section>
+        <a href="#about" className="dig">
+          листай вниз, будем копать
+          <span aria-hidden="true">↓</span>
+        </a>
+      </header>
 
-      <section className="section" id="about">
-        <div className="wrap about">
-          <div className="about__text">
-            <h2 className="h2">Что это за сервер</h2>
-            <p>
-              Мы сделали его, чтобы играть своей школой. Обычное выживание, как в одиночке, только вокруг люди,
-              которых ты знаешь.
-            </p>
-            <p>
-              Плагины стоят только для защиты и удобства: пароль на аккаунт, логи блоков, скины, голосовой чат.
-              Механики не трогали, так что фермы, торговые залы и дюп TNT работают как в ванили.
-            </p>
-            <p>
-              Попасть можно по заявке в <a className="link" href={site.links.discord}>Discord</a>. Нужны ник, имя и класс.
-            </p>
+      <main className="shaft">
+        <section id="about" className="pocket pocket--l">
+          <p className="ylabel" data-depth="about">Y</p>
+          <h2>Что это за сервер</h2>
+          <div className="about">
+            <div>
+              <p>
+                Мы сделали его, чтобы играть своей школой. Обычное выживание, как в одиночке, только вокруг люди,
+                которых ты знаешь.
+              </p>
+              <p>
+                Плагины стоят только для защиты и удобства. Механики не трогали: фермы, торговые залы и дюп TNT
+                работают как в ванили.
+              </p>
+              <p>
+                Попасть можно по заявке в <a className="link" href={site.links.discord}>Discord</a>: ник, имя и класс.
+              </p>
+            </div>
+            <div>
+              <dl className="facts">
+                {facts.map(([k, v]) => (
+                  <div key={k}>
+                    <dt>{k}</dt>
+                    <dd>{v}</dd>
+                  </div>
+                ))}
+              </dl>
+              <Countdown />
+            </div>
           </div>
-          <aside className="about__side">
-            <dl className="facts">
-              {facts.map(([k, v]) => (
-                <div key={k}>
-                  <dt>{k}</dt>
-                  <dd>{v}</dd>
-                </div>
-              ))}
-            </dl>
-            <Countdown />
-          </aside>
-        </div>
-      </section>
+        </section>
 
-      <section className="section section--alt" id="features">
-        <div className="wrap">
-          <h2 className="h2">Что есть на сервере</h2>
-          <div className="features">
+        <section id="features" className="pocket pocket--r">
+          <p className="ylabel" data-depth="features">Y</p>
+          <h2>Что есть на сервере</h2>
+          <ul className="features">
             {features.map((f) => (
-              <div className="feature" key={f.title}>
-                <PixelIcon name={f.icon} className="feature__icon" />
+              <li key={f.title}>
+                <PixelIcon name={f.icon} className="features__icon" />
                 <div>
                   <h3>{f.title}</h3>
                   <p>{f.text}</p>
                 </div>
-              </div>
+              </li>
             ))}
-          </div>
-
+          </ul>
           <figure className="chatdemo">
             <div className="chatdemo__window">
               {chatDemo.map((m, i) => (
                 <p key={i}>
-                  <span className={m.ch === "Г" ? "ch ch--g" : "ch"}>[{m.ch}]</span> <span className="nick">{m.nick}</span>: {m.text}
+                  <span className={m.ch === "Г" ? "ch ch--g" : "ch"}>[{m.ch}]</span>{" "}
+                  <span className="nick">{m.nick}</span>: {m.text}
                 </p>
               ))}
-              <p className="chatdemo__input">!<span className="caret" /></p>
+              <p className="chatdemo__input">
+                !<span className="caret" />
+              </p>
             </div>
-            <figcaption>Так выглядит чат. [Л] видят только игроки рядом, [Г] весь сервер.</figcaption>
+            <figcaption>[Л] видят только те, кто рядом. [Г] видит весь сервер.</figcaption>
           </figure>
-        </div>
-      </section>
+        </section>
 
-      <section className="section" id="join">
-        <div className="wrap narrow">
-          <h2 className="h2">Как зайти</h2>
+        <section id="join" className="pocket pocket--l">
+          <p className="ylabel" data-depth="join">Y</p>
+          <h2>Как зайти</h2>
           <ol className="steps">
             <li>
               <h3>Поставь Minecraft Java {site.version}</h3>
@@ -91,42 +110,39 @@ export default function Home() {
             </li>
             <li>
               <h3>Подай заявку</h3>
-              <p>Напиши в Discord ник, имя и класс. Когда тебя добавят в вайтлист, можно заходить.</p>
+              <p>Напиши в Discord ник, имя и класс. Когда добавят в вайтлист, можно заходить.</p>
             </li>
             <li>
               <h3>Добавь сервер</h3>
-              <p>Сетевая игра → Добавить сервер → <code>{site.ip}</code></p>
+              <p>
+                Сетевая игра → Добавить сервер → <code>{site.ip}</code>
+              </p>
             </li>
             <li>
               <h3>Зарегистрируйся</h3>
-              <p>При первом входе напиши <code>/register пароль пароль</code>, потом каждый раз <code>/login пароль</code>.</p>
+              <p>
+                Первый раз <code>/register пароль пароль</code>, потом <code>/login пароль</code>.
+              </p>
             </li>
           </ol>
+          <p className="note">
+            <b>Голос.</b> Мод Simple Voice Chat для Fabric {site.version} с Modrinth, в папку <code>mods</code>.
+            Меню на <kbd>V</kbd>. Без мода тоже можно играть.
+          </p>
+          <p className="warn">Пароль от сервера никому не говори. Админы его не спрашивают.</p>
+        </section>
 
-          <div className="note">
-            <PixelIcon name="voice" className="note__icon" />
-            <p>
-              <b>Голосовой чат.</b> Скачай Simple Voice Chat для Fabric {site.version} на Modrinth и кинь в папку{" "}
-              <code>mods</code>. Настройки открываются на <kbd>V</kbd>. Без мода играть тоже можно.
-            </p>
-          </div>
-          <p className="warn">Пароль от сервера никому не говори. Админы его никогда не спрашивают.</p>
-        </div>
-      </section>
-
-      <section className="section section--alt" id="commands">
-        <div className="wrap narrow">
-          <h2 className="h2">Команды</h2>
+        <section id="commands" className="pocket pocket--r">
+          <p className="ylabel" data-depth="commands">Y</p>
+          <h2>Команды</h2>
           <CommandTabs />
-        </div>
-      </section>
+        </section>
 
-      <section className="section" id="rules">
-        <div className="wrap narrow">
-          <h2 className="h2">Правила</h2>
+        <section id="rules" className="pocket pocket--l">
+          <p className="ylabel" data-depth="rules">Y</p>
+          <h2>Правила</h2>
           <p className="lead">
-            Их немного. За нарушение сначала предупреждение, потом бан на срок, потом навсегда. За гриф и читы
-            можно сразу получить бан.
+            Сначала предупреждение, потом бан на срок, потом навсегда. За гриф и читы можно сразу получить бан.
           </p>
           <ol className="rules">
             {rules.map((r) => (
@@ -136,12 +152,11 @@ export default function Home() {
               </li>
             ))}
           </ol>
-        </div>
-      </section>
+        </section>
 
-      <section className="section section--alt" id="faq">
-        <div className="wrap narrow">
-          <h2 className="h2">Вопросы</h2>
+        <section id="faq" className="pocket pocket--r">
+          <p className="ylabel" data-depth="faq">Y</p>
+          <h2>Вопросы</h2>
           <div className="faq">
             {faq.map((f) => (
               <details key={f.q}>
@@ -150,28 +165,24 @@ export default function Home() {
               </details>
             ))}
           </div>
-        </div>
-      </section>
+        </section>
 
-      <footer className="footer">
-        <div className="wrap footer__inner">
-          <div>
-            <a href="#top" className="logo">
-              <span className="logo__cube" aria-hidden="true" />
-              <span>UNISON<b>MC</b></span>
-            </a>
-            <p className="muted">Сервер учеников NIS Костанай</p>
-          </div>
-          <nav className="footer__links">
+        <footer className="pocket pocket--c bedrock">
+          <p className="ylabel">Y -60</p>
+          <p className="bedrock__title">Дальше бедрок. Копать некуда.</p>
+          <p className="bedrock__ip">
+            Возвращайся наверх и заходи: <code>{site.ip}</code>
+          </p>
+          <nav className="bedrock__links">
+            <a href="#hero">наверх</a>
             <a href={site.links.discord}>Discord</a>
             <a href={site.links.telegram}>Telegram</a>
-            <a href="#rules">Правила</a>
           </nav>
-          <p className="muted small footer__legal">
+          <p className="bedrock__legal">
             Не связан с Mojang Studios и Microsoft. Minecraft является товарным знаком Mojang Synergies AB.
           </p>
-        </div>
-      </footer>
+        </footer>
+      </main>
     </>
   );
 }
