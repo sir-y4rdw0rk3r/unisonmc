@@ -8,11 +8,10 @@ export function Nav() {
   const [open, setOpen] = useState(false);
   const links = [
     ["#about", "О сервере"],
-    ["#features", "Фишки"],
     ["#join", "Как зайти"],
-    ["#roadmap", "Ивенты"],
+    ["#commands", "Команды"],
     ["#rules", "Правила"],
-    ["#faq", "FAQ"],
+    ["#faq", "Вопросы"],
   ];
   return (
     <header className="nav" id="top">
@@ -82,22 +81,22 @@ export function IpAndStatus() {
   };
 
   const text =
-    status.state === "loading" ? "Проверяем сервер…"
-    : status.state === "online" ? `Онлайн: ${status.online} / ${status.max} игроков`
-    : "Сервер сейчас offline";
+    status.state === "loading" ? "Проверяю сервер…"
+    : status.state === "online" ? `Онлайн ${status.online} из ${status.max}`
+    : "Сервер выключен";
 
   return (
     <>
       <div className="ip">
         <span className="ip__label">IP</span>
         <code className="ip__value">{site.ip}</code>
-        <button className="ip__copy" onClick={copy}>Скопировать</button>
+        <button className="ip__copy" onClick={copy}>Копировать</button>
       </div>
       <div className="status" data-state={status.state} aria-live="polite">
         <span className="status__dot" />
         <span className="status__text">{text}</span>
       </div>
-      <div className={`toast${toast ? " show" : ""}`} role="status">IP скопирован!</div>
+      <div className={`toast${toast ? " show" : ""}`} role="status">Скопировано</div>
     </>
   );
 }
@@ -116,16 +115,16 @@ export function Countdown() {
   const diff = now === null ? 0 : Math.max(0, target - now);
   const started = now !== null && diff === 0;
   const parts = [
-    [Math.floor(diff / 864e5), "дней"],
-    [Math.floor(diff / 36e5) % 24, "часов"],
-    [Math.floor(diff / 6e4) % 60, "минут"],
-    [Math.floor(diff / 1e3) % 60, "секунд"],
+    [Math.floor(diff / 864e5), "дн"],
+    [Math.floor(diff / 36e5) % 24, "ч"],
+    [Math.floor(diff / 6e4) % 60, "мин"],
+    [Math.floor(diff / 1e3) % 60, "сек"],
   ] as const;
   const date = new Date(target).toLocaleDateString("ru-RU", { day: "numeric", month: "long", timeZone: "Asia/Almaty" });
 
   return (
     <div className="countdown">
-      <p className="countdown__label">{started ? "Сезон 1 уже идёт!" : "До открытия сезона"}</p>
+      <p className="countdown__label">{started ? "Сервер открыт" : "До открытия"}</p>
       <div className="countdown__grid">
         {parts.map(([v, l]) => (
           <div key={l}>
@@ -134,7 +133,7 @@ export function Countdown() {
           </div>
         ))}
       </div>
-      <p className="countdown__note">{started ? "Заходи: unisonmc.online" : `Старт ${date}, 18:00 по Костанаю`}</p>
+      <p className="countdown__note">{started ? site.ip : `${date}, 18:00`}</p>
     </div>
   );
 }
@@ -162,18 +161,4 @@ export function CommandTabs() {
       </div>
     </>
   );
-}
-
-/* ---------- Scroll reveal ---------- */
-export function Reveal() {
-  useEffect(() => {
-    const els = document.querySelectorAll(".reveal");
-    const io = new IntersectionObserver(
-      (entries) => entries.forEach((e) => e.isIntersecting && (e.target.classList.add("in"), io.unobserve(e.target))),
-      { threshold: 0.12 },
-    );
-    els.forEach((el) => io.observe(el));
-    return () => io.disconnect();
-  }, []);
-  return null;
 }

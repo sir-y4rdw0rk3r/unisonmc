@@ -14,13 +14,13 @@ const body = Rubik({
 });
 
 export const metadata: Metadata = {
-  title: "UNISONMC — ванильный сервер NIS Костанай",
+  title: "UNISONMC | Minecraft-сервер NIS Костанай",
   description:
-    "UNISONMC — ванильный Minecraft-сервер для учеников NIS Костанай. Гильдии, голосовой чат, скины, честная игра без доната. IP: unisonmc.online",
+    "Ванильный Minecraft-сервер учеников NIS Костанай. Java 26.2, 30 слотов, вход по заявке. IP: unisonmc.online",
   metadataBase: new URL("https://unisonmc.online"),
   openGraph: {
     title: "UNISONMC",
-    description: "Ванильное выживание для учеников NIS Костанай. IP: unisonmc.online",
+    description: "Ванильный сервер учеников NIS Костанай. IP: unisonmc.online",
     type: "website",
   },
 };

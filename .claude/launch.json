@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "unisonmc", "runtimeExecutable": "/Users/yerden/.local/node/bin/npm", "runtimeArgs": ["run", "dev"], "port": 3000, "env": { "PATH": "/Users/yerden/.local/node/bin:/usr/bin:/bin" } }
+  ]
+}
