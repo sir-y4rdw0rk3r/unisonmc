@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { layerOf, measure, worldY } from "@/lib/depth";
+import { depthFraction, layerOf, measure, worldY } from "@/lib/depth";
 
 type Section = { id: string; label: string };
 
@@ -42,6 +42,8 @@ export default function DepthMeter({ sections }: { sections: Section[] }) {
       const mid = window.scrollY + window.innerHeight * 0.5;
       setY(worldY(mid, g));
       setLayer(layerOf(mid, g));
+      // Heading letters change their element shape the deeper you dig.
+      document.documentElement.style.setProperty("--elsh", (2 + depthFraction(mid, g) * 14).toFixed(2));
       let cur = "";
       for (const t of tops) if (t.top <= mid) cur = t.id;
       setActive(cur);

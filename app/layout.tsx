@@ -1,15 +1,27 @@
 import type { Metadata, Viewport } from "next";
-import { Press_Start_2P, Rubik } from "next/font/google";
+import { Geologica, Handjet, Tiny5 } from "next/font/google";
 import "./globals.css";
 
-const pixel = Press_Start_2P({
+// Headings: Handjet, a modular font whose letters are built from elements.
+// The ELSH axis changes the element shape (squares → circles → diamonds…),
+// and the page drives it from the current digging depth.
+const display = Handjet({
+  subsets: ["latin", "cyrillic"],
+  axes: ["ELSH", "ELGR"],
+  variable: "--font-display",
+});
+
+// Small pixel details: Y labels, chat, counters.
+const pixel = Tiny5({
   weight: "400",
   subsets: ["latin", "cyrillic"],
   variable: "--font-pixel",
 });
 
-const body = Rubik({
+// Body text.
+const body = Geologica({
   subsets: ["latin", "cyrillic"],
+  axes: ["SHRP"],
   variable: "--font-body",
 });
 
@@ -29,7 +41,7 @@ export const viewport: Viewport = { themeColor: "#0b1020" };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="ru" className={`${pixel.variable} ${body.variable}`}>
+    <html lang="ru" className={`${display.variable} ${pixel.variable} ${body.variable}`}>
       <body>{children}</body>
     </html>
   );
