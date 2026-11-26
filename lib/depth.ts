@@ -4,7 +4,9 @@
 
 export type Geo = { surface: number; bottom: number; B: number };
 
-export const blockSize = (w: number) => (w < 600 ? 24 : 32);
+// Blocks are a whole number of pixels per texel of a 16×16 texture:
+// 48px (3px texels) on wide screens, 32px (2px texels) on phones.
+export const blockSize = (w: number) => (w >= 900 ? 48 : 32);
 
 export function measure(): Geo {
   const B = blockSize(window.innerWidth);

@@ -2,42 +2,20 @@
 
 import { useEffect, useRef } from "react";
 import { depthFraction, measure, type Geo } from "@/lib/depth";
+import {
+  B_BEDROCK as BEDROCK, B_CAVE as CAVE, B_DEEP as DEEP, B_DIRT as DIRT, B_GRASS as GRASS,
+  B_LEAVES as LEAVES, B_LOG as LOG, B_SKY as SKY, B_STONE as STONE,
+  T, VARIANTS, buildAtlas, type Tex,
+} from "./textures";
 
 // A fixed full-screen canvas that draws the slice of the world behind the
-// current scroll position. Everything is deterministic per block, so the
-// world stays the same while you scroll. Light works like in the game:
-// 0–15 levels, a torch at the cursor, light dropping by 1 per block
-// (Manhattan distance), and cave "rooms" (the text blocks) glowing softly.
-
-const S = 4; // texture pixels per block side
-
-const SKY = 0, GRASS = 1, DIRT = 2, STONE = 3, DEEP = 4, BEDROCK = 5, LOG = 6, LEAVES = 7, CAVE = 8;
-
-const BASE: number[][] = [
-  [0, 0, 0],
-  [91, 170, 52],
-  [128, 90, 60],
-  [122, 122, 126],
-  [76, 76, 84],
-  [70, 70, 72],
-  [104, 74, 44],
-  [52, 118, 40],
-  [18, 18, 24],
-];
-// none, coal, iron, copper, gold, redstone, lapis, diamond
-const ORE: number[][] = [
-  [0, 0, 0],
-  [26, 26, 28],
-  [214, 170, 140],
-  [222, 122, 82],
-  [250, 212, 70],
-  [214, 36, 36],
-  [44, 76, 210],
-  [94, 234, 212],
-];
+// current scroll position. Blocks are deterministic, so the world stays put
+// while you scroll. Light works like in the game: levels 0–15, a torch at the
+// cursor, light dropping by 1 per block (Manhattan distance), the text rooms
+// glowing softly, and smooth lighting blended across block corners.
 
 // Light level → brightness, roughly the game's curve.
-const LIGHT = Array.from({ length: 16 }, (_, l) => Math.max(0.035, Math.pow(0.8, 15 - l)));
+const LIGHT = Array.from({ length: 16 }, (_, l) => Math.max(0.05, Math.pow(0.85, 15 - l)));
 
 function hash(x: number, y: number, s = 0) {
   let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(s, 1442695041)) | 0;
@@ -68,7 +46,7 @@ function blockAt(bx: number, row: number, s: number, g: Geo, surfaceRow: number)
       const tx = bx + dx;
       if (!isTree(tx)) continue;
       const ts = surfaceRow + hillOffset(tx);
-      const up = ts - row; // blocks above that tree's ground
+      const up = ts - row;
       if (dx === 0 && up >= 1 && up <= 4) return LOG * 8;
       if ((up === 4 || up === 5) && Math.abs(dx) <= 2 && !(dx === 0 && up === 4)) {
         if (Math.abs(dx) === 2 && hash(tx, up, 6) < 0.4) continue;
@@ -106,6 +84,14 @@ function blockAt(bx: number, row: number, s: number, g: Geo, surfaceRow: number)
 
 type Rect = { l: number; t: number; r: number; b: number };
 
+// Per-texel smooth-lighting weights: which neighbour to blend toward and how much.
+const NB = new Int8Array(T), NW = new Float32Array(T);
+for (let i = 0; i < T; i++) {
+  const u = (i + 0.5) / T - 0.5;
+  NB[i] = u < 0 ? -1 : 1;
+  NW[i] = Math.abs(u);
+}
+
 export default function Underground() {
   const ref = useRef<HTMLCanvasElement>(null);
 
@@ -114,6 +100,7 @@ export default function Underground() {
     const ctx = canvas.getContext("2d")!;
     const off = document.createElement("canvas");
     const octx = off.getContext("2d")!;
+    const atlas = buildAtlas();
     let img: ImageData | null = null;
     let g: Geo = measure();
     let pockets: Rect[] = [];
@@ -140,64 +127,101 @@ export default function Underground() {
         canvas.height = H;
       }
       const cols = Math.ceil(W / B) + 1, rows = Math.ceil(H / B) + 2;
-      if (!img || img.width !== cols * S || img.height !== rows * S) {
-        off.width = cols * S;
-        off.height = rows * S;
-        img = octx.createImageData(cols * S, rows * S);
+      const iw = cols * T, ih = rows * T;
+      if (!img || img.width !== iw || img.height !== ih) {
+        off.width = iw;
+        off.height = ih;
+        img = octx.createImageData(iw, ih);
       }
-      const d = img.data, iw = cols * S;
+      const d = img.data;
       const scrollY = window.scrollY;
       const row0 = Math.floor(scrollY / B);
       const surfaceRow = Math.floor(g.surface / B);
-      const px = B / S;
       const tb = torch ? { bx: Math.floor(torch.x / B), row: Math.floor((torch.y + scrollY) / B) } : null;
 
-      for (let c = 0; c < cols; c++) {
+      // 1. Blocks and light for the visible grid plus a 1-block border.
+      const LW = cols + 2, LH = rows + 2;
+      const light = new Float32Array(LW * LH);
+      const warm = new Float32Array(LW * LH);
+      const texGrid: (Tex | null)[] = new Array(cols * rows).fill(null);
+      const dim = new Float32Array(cols * rows).fill(1);
+      for (let c = -1; c <= cols; c++) {
         const bx = c;
         const s = surfaceRow + hillOffset(bx);
         const cx = bx * B + B / 2;
-        for (let r = 0; r < rows; r++) {
+        for (let r = -1; r <= rows; r++) {
           const row = row0 + r;
           const code = blockAt(bx, row, s, g, surfaceRow);
           const type = code >> 3, ore = code & 7;
           const cy = row * B + B / 2;
 
-          // Light level for this block
-          let l = type === SKY || type === LOG || type === LEAVES ? 15 : Math.max(1, 15 - (row - s) * 2);
-          if (l < 15) {
+          let base = type === SKY || type === LOG || type === LEAVES ? 15 : Math.max(1, 15 - (row - s) * 2);
+          if (base < 15) {
             for (const p of pockets) {
               const dx = Math.max(p.l - cx, 0, cx - p.r) / B;
               const dy = Math.max(p.t - cy, 0, cy - p.b) / B;
-              l = Math.max(l, 9 - Math.floor(dx) - Math.floor(dy));
+              base = Math.max(base, 10 - Math.floor(dx) - Math.floor(dy));
             }
-            if (tb) l = Math.max(l, 14 - Math.abs(tb.bx - bx) - Math.abs(tb.row - row));
           }
-          const k = LIGHT[Math.min(15, Math.max(0, l))];
+          const tl = tb ? 14 - Math.abs(tb.bx - bx) - Math.abs(tb.row - row) : 0;
+          const l = Math.min(15, Math.max(base, tl));
+          const li = (c + 1) + (r + 1) * LW;
+          light[li] = LIGHT[l];
+          warm[li] = tl > 0 && tl >= base ? tl / 14 : 0;
 
-          for (let j = 0; j < S; j++) {
-            for (let i = 0; i < S; i++) {
-              const gx = bx * S + i, gy = row * S + j;
-              let col: number[];
-              let lit = k;
-              if (type === SKY) {
-                const t = Math.min(1, Math.max(0, (gy * px) / Math.max(1, g.surface)));
-                col = [7 + 50 * t, 10 + 34 * t, 28 + 80 * t];
-                if (t < 0.8 && hash(gx, gy, 21) < 0.0018) col = [230, 235, 255];
-                lit = 1;
-              } else if (type === GRASS) {
-                col = j === 0 || (j === 1 && hash(gx, gy, 8) < 0.5) ? BASE[GRASS] : BASE[DIRT];
-              } else if (type === BEDROCK) {
-                col = hash(gx, gy, 9) < 0.5 ? [44, 44, 46] : [104, 104, 108];
-              } else {
-                col = BASE[type];
-                if (ore && hash(gx, gy, 10) < 0.34 && i > 0 && j > 0) col = ORE[ore];
-                if (type === LEAVES && hash(gx, gy, 12) < 0.25) col = [36, 90, 30];
+          if (c >= 0 && c < cols && r >= 0 && r < rows && type !== SKY) {
+            // Like the game, plain blocks share one texture so the grid reads
+            // clearly; ores and bedrock vary.
+            const plain = !ore && (type === STONE || type === DEEP || type === DIRT || type === GRASS);
+            const v = plain ? 0 : Math.floor(hash(bx, row, 13) * VARIANTS);
+            if (type === CAVE) {
+              // Caves show the far wall: the surrounding rock, much darker.
+              const deep = depthFraction(cy, g) > 0.5;
+              texGrid[c + r * cols] = atlas.blocks[deep ? DEEP : STONE][v];
+              dim[c + r * cols] = 0.38;
+            } else texGrid[c + r * cols] = ore ? atlas.ores[type][ore][v] : atlas.blocks[type][v];
+          }
+        }
+      }
+
+      // 2. Texels, with light blended toward the nearest neighbouring blocks.
+      for (let r = 0; r < rows; r++) {
+        const row = row0 + r;
+        for (let c = 0; c < cols; c++) {
+          const tex = texGrid[c + r * cols];
+          const li = (c + 1) + (r + 1) * LW;
+          const dm = dim[c + r * cols];
+          for (let j = 0; j < T; j++) {
+            const gy = row * T + j;
+            const o0 = ((r * T + j) * iw + c * T) * 4;
+            if (!tex) {
+              // Sky: vertical gradient and a few small stars.
+              const t = Math.min(1, Math.max(0, (gy * (B / T)) / Math.max(1, g.surface)));
+              const sr = 7 + 50 * t, sg = 10 + 34 * t, sb = 28 + 80 * t;
+              for (let i = 0; i < T; i++) {
+                const o = o0 + i * 4;
+                const star = t < 0.85 && hash(c * T + i, gy, 21) < 0.0011;
+                d[o] = star ? 225 : sr;
+                d[o + 1] = star ? 232 : sg;
+                d[o + 2] = star ? 255 : sb;
+                d[o + 3] = 255;
               }
-              const v = type === SKY ? 1 : 1 + (hash(gx, gy, 7) - 0.5) * 0.2;
-              const o = ((r * S + j) * iw + (c * S + i)) * 4;
-              d[o] = col[0] * v * lit;
-              d[o + 1] = col[1] * v * lit;
-              d[o + 2] = col[2] * v * lit;
+              continue;
+            }
+            const lv = li + NB[j] * LW, wv = NW[j];
+            for (let i = 0; i < T; i++) {
+              const lh = li + NB[i], wu = NW[i];
+              const l0 = light[li] * (1 - wu) + light[lh] * wu;
+              const l1 = light[lv] * (1 - wu) + light[lv + NB[i]] * wu;
+              const k = (l0 * (1 - wv) + l1 * wv) * dm;
+              const w0 = warm[li] * (1 - wu) + warm[lh] * wu;
+              const w1 = warm[lv] * (1 - wu) + warm[lv + NB[i]] * wu;
+              const w = w0 * (1 - wv) + w1 * wv;
+              const ti = (j * T + i) * 3;
+              const o = o0 + i * 4;
+              d[o] = tex[ti] * k * (1 + 0.22 * w);
+              d[o + 1] = tex[ti + 1] * k * (1 + 0.06 * w);
+              d[o + 2] = tex[ti + 2] * k * (1 - 0.22 * w);
               d[o + 3] = 255;
             }
           }
