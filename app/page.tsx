@@ -1,6 +1,7 @@
 import PixelIcon from "@/components/PixelIcon";
 import Underground from "@/components/Underground";
 import DepthMeter from "@/components/DepthMeter";
+import Inventory from "@/components/Inventory";
 import { CommandTabs, Countdown, IpAndStatus } from "@/components/Interactive";
 import { chatDemo, facts, faq, features, rules, site } from "@/lib/content";
 
@@ -18,6 +19,7 @@ export default function Home() {
     <>
       <Underground />
       <DepthMeter sections={sections} />
+      <Inventory />
 
       <header className="hero" id="hero">
         <div className="topbar">
@@ -34,6 +36,7 @@ export default function Home() {
         </div>
         <a href="#about" className="dig">
           листай вниз, будем копать
+          <small>или зажми мышь на любом блоке и добудь его</small>
           <span aria-hidden="true">↓</span>
         </a>
       </header>

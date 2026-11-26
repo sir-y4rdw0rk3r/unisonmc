@@ -250,3 +250,70 @@ b { font-weight: 600; color: #fff; }
   html { scroll-behavior: auto; }
   .caret, .dig span { animation: none; }
 }
+
+/* ---------- Digging: hotbar, flying loot, achievements ---------- */
+.dig small { font-size: 12px; color: var(--muted); }
+.world { touch-action: pan-y; }
+body { -webkit-user-select: none; user-select: none; }
+.pocket, .pocket * { -webkit-user-select: text; user-select: text; }
+
+.inv {
+  position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%);
+  z-index: 6; display: flex; gap: 4px; padding: 4px;
+  background: rgba(5, 6, 12, 0.82);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.08);
+  cursor: auto;
+}
+.inv__slot {
+  position: relative; width: 44px; height: 44px;
+  display: grid; place-items: center;
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.45), inset -2px -2px 0 rgba(255, 255, 255, 0.06);
+  transition: transform 0.12s;
+}
+.inv__slot.bump { transform: scale(1.12); }
+.inv__slot img { width: 28px; height: 28px; image-rendering: pixelated; }
+.inv__slot span {
+  position: absolute; right: 3px; bottom: 1px;
+  font: 400 15px/1 var(--pixel); color: #fff;
+  text-shadow: 2px 2px 0 #222;
+}
+.inv__reset {
+  width: 22px; border: 0; background: none; color: var(--muted);
+  font: 400 18px/1 var(--pixel);
+}
+.inv__reset:hover { color: #f87171; }
+.loot {
+  position: fixed; z-index: 7; width: 24px; height: 24px;
+  image-rendering: pixelated; pointer-events: none;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.4);
+}
+
+.toasts { position: fixed; top: 64px; right: 22px; z-index: 8; display: grid; gap: 8px; pointer-events: none; }
+.toast-ach {
+  display: flex; gap: 12px; align-items: center;
+  width: 260px; padding: 10px 14px;
+  background: rgba(14, 14, 20, 0.95);
+  box-shadow: 0 0 0 2px #3c3c48, 0 8px 0 rgba(0, 0, 0, 0.4);
+  animation: toast-in 4.2s ease forwards;
+}
+.toast-ach img { width: 32px; height: 32px; image-rendering: pixelated; flex: none; }
+.toast-ach__label { font-size: 12px; color: var(--gold); }
+.toast-ach__title { font: 700 22px/1 var(--display); color: #fff; margin: 2px 0; }
+.toast-ach__text { font-size: 13px; color: var(--muted); }
+@keyframes toast-in {
+  0% { transform: translateX(120%); }
+  8%, 88% { transform: none; opacity: 1; }
+  100% { transform: translateX(120%); opacity: 0; }
+}
+
+@media (max-width: 1180px) {
+  .depth { bottom: auto; top: 14px; }
+  .toasts { top: 64px; right: 14px; }
+}
+@media (max-width: 520px) {
+  .inv__slot { width: 36px; height: 36px; }
+  .inv__slot img { width: 22px; height: 22px; }
+  .inv__slot span { font-size: 12px; }
+  .toast-ach { width: 230px; }
+}
