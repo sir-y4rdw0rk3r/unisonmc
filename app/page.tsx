@@ -23,15 +23,21 @@ export default function Home() {
 
       <header className="hero" id="hero">
         <div className="topbar">
-          <span className="logo">UNISON<b>MC</b></span>
+          <span className="logo">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/sapling.png" alt="" className="logo__mark" width={443} height={960} />
+            UNISON<b>MC</b>
+          </span>
           <nav>
-            <a href={site.links.discord}>Discord</a>
-            <a href={site.links.telegram}>Telegram</a>
+            <a href={site.links.discord} target="_blank" rel="noopener noreferrer">Discord</a>
+            <a href={site.links.telegram} target="_blank" rel="noopener noreferrer">Telegram</a>
           </nav>
         </div>
         <div className="hero__content">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/sapling.png" alt="" className="hero__mark" width={443} height={960} />
           <h1 className="hero__title">UNISON<span>MC</span></h1>
-          <p className="hero__sub">Ванильный сервер NIS Костанай. 30 мест, один мир.</p>
+          <p className="hero__sub">Ванильный Minecraft-сервер. Один мир на всех.</p>
           <IpAndStatus />
         </div>
         <a href="#about" className="dig">
@@ -48,7 +54,7 @@ export default function Home() {
           <div className="about">
             <div>
               <p>
-                Мы сделали его, чтобы играть своей школой. Обычное выживание, как в одиночке, только вокруг люди,
+                Мы сделали его, чтобы играть вместе с друзьями. Обычное выживание, как в одиночке, только вокруг люди,
                 которых ты знаешь.
               </p>
               <p>
@@ -56,7 +62,7 @@ export default function Home() {
                 работают как в ванили.
               </p>
               <p>
-                Попасть можно по заявке в <a className="link" href={site.links.discord}>Discord</a>: ник, имя и класс.
+                Попасть можно по заявке: напиши свой ник в Telegram <a className="link" href={site.links.apply} target="_blank" rel="noopener noreferrer">{site.applyHandle}</a>.
               </p>
             </div>
             <div>
@@ -113,7 +119,7 @@ export default function Home() {
             </li>
             <li>
               <h3>Подай заявку</h3>
-              <p>Напиши в Discord ник, имя и класс. Когда добавят в вайтлист, можно заходить.</p>
+              <p>Напиши свой ник в Telegram <a className="link" href={site.links.apply} target="_blank" rel="noopener noreferrer">{site.applyHandle}</a>. Когда добавят в вайтлист, можно заходить.</p>
             </li>
             <li>
               <h3>Добавь сервер</h3>
@@ -145,7 +151,7 @@ export default function Home() {
           <p className="ylabel" data-depth="rules">Y</p>
           <h2>Правила</h2>
           <p className="lead">
-            Сначала предупреждение, потом бан на срок, потом навсегда. За гриф и читы можно сразу получить бан.
+            Первый раз поговорим, второй раз предупреждение, дальше бан. Решает администрация, жалобы пиши админам в личку.
           </p>
           <ol className="rules">
             {rules.map((r) => (
@@ -178,8 +184,8 @@ export default function Home() {
           </p>
           <nav className="bedrock__links">
             <a href="#hero">наверх</a>
-            <a href={site.links.discord}>Discord</a>
-            <a href={site.links.telegram}>Telegram</a>
+            <a href={site.links.discord} target="_blank" rel="noopener noreferrer">Discord</a>
+            <a href={site.links.telegram} target="_blank" rel="noopener noreferrer">Telegram</a>
           </nav>
           <p className="bedrock__legal">
             Не связан с Mojang Studios и Microsoft. Minecraft является товарным знаком Mojang Synergies AB.

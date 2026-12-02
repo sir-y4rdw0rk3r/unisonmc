@@ -1,0 +1,30 @@
+name: UnisonGuilds
+version: '${version}'
+main: online.unisonmc.guilds.UnisonGuilds
+api-version: '26.2'
+description: Гильдии для сервера UNISONMC
+authors: [UNISONMC]
+website: https://unisonmc.online
+
+dependencies:
+  server:
+    # Plugins are optional: the guilds work without them.
+    PlaceholderAPI:
+      load: BEFORE
+      required: false
+      join-classpath: true
+    LibreLogin:
+      load: BEFORE
+      required: false
+      join-classpath: true
+
+permissions:
+  guild.create:
+    description: Создавать свою гильдию
+    default: true
+  guild.admin:
+    description: Удалять любые гильдии и исключать любых игроков
+    default: op
+  unison.admin:
+    description: Показываться в табе в группе админов (имя права меняется в config.yml)
+    default: op

@@ -1,0 +1,125 @@
+# UnisonGuilds: настройки гильдий UNISONMC.
+# Все тексты лежат в messages.yml.
+
+# Логотипы гильдий в порядке показа в меню «Logos».
+# Только символы, которые встроенный шрифт Minecraft рисует сам.
+# Пишите кодом в двойных кавычках:
+#   "☀"      символ из 4 hex-цифр
+#   "\U0001F525"  символ из 5-6 hex-цифр (заглавная U и 8 цифр)
+# Также понимается запись "U+2600".
+# Больше 45 логотипов: в меню появятся страницы со стрелками.
+logos:
+  - "☀"
+  - "☁"
+  - "☂"
+  - "☃"
+  - "☄"
+  - "☑"
+  - "☔"
+  - "☠"
+  - "☮"
+  - "☯"
+  - "☹"
+  - "☺"
+  - "♀"
+  - "♂"
+  - "♠"
+  - "♣"
+  - "♥"
+  - "♦"
+  - "⚓"
+  - "⚔"
+  - "⚗"
+  - "⚠"
+  - "⚡"
+  - "⛄"
+  - "⛈"
+  - "⛏"
+  - "✉"
+  - "✔"
+  - "❣"
+  - "❤"
+  - "❄"
+  - "\U0001F525"
+  - "\U0001F30A"
+  - "\U0001F5E1"
+  - "\U0001F3F9"
+  - "\U0001FA93"
+  - "\U0001F531"
+  - "\U0001F3A3"
+  - "\U0001F9EA"
+  - "✂"
+  - "\U0001F356"
+  - "\U0001FAA3"
+  - "\U0001F514"
+  - "⏳"
+
+# Цвета гильдий для меню «Colors» (сетка 5 x 4, первые 20 цветов).
+# name: название в меню, hex: цвет значка и названия, item: предмет в меню.
+colors:
+  - { name: "Красный",     hex: "#E53935", item: RED_WOOL }
+  - { name: "Бордовый",    hex: "#A31F2B", item: RED_TERRACOTTA }
+  - { name: "Оранжевый",   hex: "#FB8C00", item: ORANGE_WOOL }
+  - { name: "Золотой",     hex: "#FFC107", item: YELLOW_CONCRETE }
+  - { name: "Жёлтый",      hex: "#FFEB3B", item: YELLOW_WOOL }
+  - { name: "Лаймовый",    hex: "#9CCC65", item: LIME_WOOL }
+  - { name: "Зелёный",     hex: "#43A047", item: GREEN_WOOL }
+  - { name: "Изумрудный",  hex: "#00C853", item: LIME_CONCRETE }
+  - { name: "Бирюзовый",   hex: "#26C6DA", item: CYAN_WOOL }
+  - { name: "Морской",     hex: "#00897B", item: CYAN_CONCRETE }
+  - { name: "Голубой",     hex: "#4FC3F7", item: LIGHT_BLUE_WOOL }
+  - { name: "Синий",       hex: "#1E88E5", item: LIGHT_BLUE_CONCRETE }
+  - { name: "Тёмно-синий", hex: "#3949AB", item: BLUE_WOOL }
+  - { name: "Фиолетовый",  hex: "#8E24AA", item: PURPLE_WOOL }
+  - { name: "Лавандовый",  hex: "#B39DDB", item: AMETHYST_BLOCK }
+  - { name: "Пурпурный",   hex: "#D81B60", item: MAGENTA_WOOL }
+  - { name: "Розовый",     hex: "#F48FB1", item: PINK_WOOL }
+  - { name: "Коричневый",  hex: "#A1887F", item: BROWN_WOOL }
+  - { name: "Серый",       hex: "#B0B0B0", item: LIGHT_GRAY_WOOL }
+  - { name: "Белый",       hex: "#F5F5F5", item: WHITE_WOOL }
+
+menus:
+  # Предмет, на котором показывается логотип в меню «Logos».
+  logo-item: PAPER
+  # Сколько тиков подсвечивать выбранный логотип перед меню цветов (20 тиков = 1 с).
+  highlight-ticks: 6
+
+names:
+  min-length: 3
+  max-length: 16
+  # Латиница, кириллица, цифры, _ и -.
+  pattern: "^[\\p{IsLatin}\\p{IsCyrillic}0-9_-]+$"
+  # Названия, которые нельзя занять (без учёта регистра).
+  reserved: [confirm, admin, list, info]
+
+invites:
+  # Сколько секунд действует приглашение.
+  expire-seconds: 60
+
+# Сколько секунд ждать подтверждения удаления гильдии и передачи лидерства.
+confirm-seconds: 15
+
+creation:
+  # Объявлять в чат о новой гильдии.
+  broadcast: true
+
+tab:
+  # Значок гильдии и сортировка в табе через scoreboard teams.
+  # Выключите, если таб полностью собирает плагин TAB по плейсхолдерам %guild_...%.
+  enabled: true
+  # Право, по которому игрок попадает в группу админов в начале таба.
+  admin-permission: "unison.admin"
+  # Как выглядит значок перед ником (MiniMessage). <icon> символ, <gcolor> цвет гильдии.
+  prefix-format: "<gcolor><icon></gcolor> "
+  # Раз в сколько секунд перепроверять таб (например, если админу выдали право).
+  refresh-seconds: 30
+  # Ставить команды и на личные скорборды игроков (если их создают другие плагины).
+  all-scoreboards: true
+
+auth:
+  # Команды гильдий работают только после входа через LibreLogin.
+  require-login: true
+
+# Часовой пояс для дат в /guild info.
+time-zone: "+05:00"
+date-format: "dd.MM.yyyy"

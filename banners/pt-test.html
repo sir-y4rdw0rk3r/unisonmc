@@ -1,0 +1,47 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>pt test</title>
+<script type="importmap">{"imports":{
+"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+"three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+"three-mesh-bvh":"https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.8.3/src/index.js",
+"three-gpu-pathtracer":"https://cdn.jsdelivr.net/npm/three-gpu-pathtracer@0.0.23/src/index.js"
+}}</script></head>
+<body style="margin:0;background:#111;color:#ccc"><p id="s">start</p><img id="preview">
+<script type="module">
+const s = document.getElementById("s");
+try {
+  const { THREE, M, block } = await import("./scene.js");
+  const { WebGLPathTracer, PhysicalCamera } = await import("three-gpu-pathtracer");
+  const mode = new URLSearchParams(location.search).get("mode") ?? "pt";
+  const renderer = new THREE.WebGLRenderer({ preserveDrawingBuffer: true });
+  renderer.setSize(600, 300);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  document.body.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color("#203060");
+  scene.add(new THREE.HemisphereLight("#fff", "#444", 1));
+  const { GradientEquirectTexture } = await import("three-gpu-pathtracer");
+  const env = new GradientEquirectTexture(); env.topColor.set("#8899ff"); env.bottomColor.set("#332255"); env.update();
+  scene.environment = env;
+  const pl = new THREE.PointLight("#ffffff", 30, 0, 2); pl.position.set(2, 4, 3); scene.add(pl);
+  const dl = new THREE.DirectionalLight("#ffffff", 2); dl.position.set(-3, 5, 2); scene.add(dl);
+  const only = new URLSearchParams(location.search).get("single");
+  const mats = only ? { stone: M.stone, obsidian: M.obsidian, leaf: M.leaf, dirt: M.dirt, plank: M.plank } : { grass: M.grass, stone: M.stone, obsidian: M.obsidian, log: M.log, leaf: M.leaf, dirt: M.dirt };
+  let i = -3;
+  for (const k in mats) block(scene, mats[k], i++ * 1.2, 0, 0);
+  const em = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshStandardMaterial({ color: "#f80", emissive: "#f80", emissiveIntensity: 8 }));
+  em.position.set(0, 1.6, 0); scene.add(em);
+  const cam = new PhysicalCamera(40, 2, 0.1, 100); cam.position.set(2, 3, 7); cam.lookAt(0, 0.5, 0);
+  if (mode === "raster") { renderer.render(scene, cam); s.textContent = "raster"; }
+  else {
+    const pt = new WebGLPathTracer(renderer);
+    pt.renderDelay = 0; pt.fadeDuration = 0; pt.minSamples = 0;
+    pt.textureSize.set(128, 128);
+    pt.setScene(scene, cam);
+    let n = 0;
+    await new Promise((res) => { const step = () => { pt.renderSample(); n++; if (pt.samples >= 30 || n > 300) res(); else setTimeout(step, 0); }; step(); });
+    s.textContent = `pt samples=${pt.samples}`;
+  }
+} catch (e) { s.textContent = "ERR " + e.message; console.error(e); }
+</script></body></html>

@@ -6,7 +6,7 @@ import { commandGroups, site } from "@/lib/content";
 /* ---------- IP box + live server status ---------- */
 type Status =
   | { state: "loading" }
-  | { state: "online"; online: number; max: number }
+  | { state: "online"; online: number }
   | { state: "offline" };
 
 export function IpAndStatus() {
@@ -23,7 +23,7 @@ export function IpAndStatus() {
         clearTimeout(timer);
         const d = await res.json();
         if (!alive) return;
-        if (d.online) setStatus({ state: "online", online: d.players?.online ?? 0, max: d.players?.max ?? site.slots });
+        if (d.online) setStatus({ state: "online", online: d.players?.online ?? 0 });
         else setStatus({ state: "offline" });
       } catch {
         if (alive) setStatus({ state: "offline" });
@@ -54,7 +54,7 @@ export function IpAndStatus() {
 
   const text =
     status.state === "loading" ? "проверяю сервер…"
-    : status.state === "online" ? `онлайн ${status.online} из ${status.max}`
+    : status.state === "online" ? `онлайн ${status.online}`
     : "сервер выключен";
 
   return (

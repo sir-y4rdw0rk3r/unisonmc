@@ -26,13 +26,13 @@ const body = Geologica({
 });
 
 export const metadata: Metadata = {
-  title: "UNISONMC | Minecraft-сервер NIS Костанай",
+  title: "UNISONMC | Ванильный Minecraft-сервер",
   description:
-    "Ванильный Minecraft-сервер учеников NIS Костанай. Java 26.2, 30 слотов, вход по заявке. IP: unisonmc.online",
+    "Ванильный Minecraft-сервер. Java 26.2, вход по заявке. IP: unisonmc.online",
   metadataBase: new URL("https://unisonmc.online"),
   openGraph: {
     title: "UNISONMC",
-    description: "Ванильный сервер учеников NIS Костанай. IP: unisonmc.online",
+    description: "Ванильный Minecraft-сервер. IP: unisonmc.online",
     type: "website",
   },
 };

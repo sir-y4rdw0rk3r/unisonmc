@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Banner · Открытие (path traced)</title>
+<link href="https://fonts.googleapis.com/css2?family=Geologica:wght@500&family=Handjet:wght@800&family=Tiny5&display=swap" rel="stylesheet">
+<style>body{margin:0;background:#111;color:#aaa;font:14px sans-serif}img{width:100%;display:block}</style>
+<script type="importmap">{"imports":{
+"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+"three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+"three-mesh-bvh":"https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.8.3/src/index.js",
+"three-gpu-pathtracer":"https://cdn.jsdelivr.net/npm/three-gpu-pathtracer@0.0.23/src/index.js"
+}}</script>
+</head>
+<body>
+<p id="status">loading…</p>
+<img id="preview" alt="">
+<script type="module">
+import { THREE, M, block, cuboid, tree, character, loadSkin, rnd, reseed, renderPT, textBlock } from "./scene.js";
+import { skyTexture, clouds } from "./sky.js";
+const { PhysicalCamera, GradientEquirectTexture } = await import("three-gpu-pathtracer");
+
+const q = new URLSearchParams(location.search);
+const SAMPLES = +(q.get("samples") ?? 160), SCALE = +(q.get("scale") ?? 1.2);
+
+reseed(42);
+const scene = new THREE.Scene();
+
+// Sky that also lights the scene softly
+const sky = new GradientEquirectTexture();
+sky.topColor.set("#070c26");
+sky.bottomColor.set("#3b2d78");
+sky.exponent = 1.6;
+sky.update();
+const skyTex = skyTexture();
+scene.background = skyTex;
+scene.environment = sky;
+scene.environmentIntensity = 0.85;
+
+const emissive = (color, intensity) => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: intensity, roughness: 1 });
+
+/* ---------- terrain ---------- */
+const heightAt = (x, z) => (z < -6 ? 1 : 0) + (z < -9 ? 1 : 0) + (x < -7 && z < -3 ? 1 : 0);
+for (let x = -12; x <= 12; x++)
+  for (let z = -13; z <= 8; z++) {
+    const h = heightAt(x, z);
+    for (let y = -1; y < h; y++) block(scene, y === h - 1 ? M.grass : M.dirt, x, y, z);
+  }
+// stone path from the fire to the portal
+for (const [x, z] of [[1, -1], [1, -2], [2, -2], [2, -3], [3, -3], [3, -4]]) {
+  const m = block(scene, M.stone, x, -1, z);
+  m.position.y = -0.48;
+}
+
+/* ---------- campfire ---------- */
+const fx = 0, fz = 0;
+for (const [w, d, r] of [[1.1, 0.24, 0.45], [1.1, 0.24, -0.45], [0.24, 1.1, 0]]) cuboid(scene, w, 0.24, d, M.log, fx, 0.12, fz).rotation.y = r;
+for (const [s, c, x, y, z] of [
+  [0.36, "#ff6a10", 0, 0.36, 0], [0.28, "#ff9a24", 0.12, 0.62, 0.05], [0.22, "#ffc23a", -0.08, 0.84, -0.04],
+  [0.15, "#ffe68a", 0.03, 1.02, 0.02], [0.2, "#ff8424", -0.18, 0.5, 0.13], [0.18, "#ff5a10", 0.2, 0.42, -0.14],
+]) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), emissive(c, 5));
+  m.position.set(fx + x, y, fz + z);
+  m.rotation.y = rnd();
+  scene.add(m);
+}
+const fire = new THREE.PointLight("#ff8a3a", 30, 0, 2);
+fire.position.set(fx, 0.9, fz);
+scene.add(fire);
+for (let i = 0; i < 9; i++) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.05), emissive("#ffc860", 12));
+  m.position.set(fx + (rnd() - 0.5) * 1.1, 1.3 + rnd() * 1.6, fz + (rnd() - 0.5) * 1.1);
+  scene.add(m);
+}
+// seats
+cuboid(scene, 2.2, 0.42, 0.5, M.log, fx - 0.3, 0.21, fz - 1.9);
+cuboid(scene, 0.5, 0.42, 1.6, M.log, fx - 2.1, 0.21, fz + 0.1);
+
+/* ---------- portal ---------- */
+const px = 3, pz = -6;
+for (let i = 0; i < 4; i++) { block(scene, M.obsidian, px + i, 0, pz); block(scene, M.obsidian, px + i, 4, pz); }
+for (let y = 1; y < 4; y++) { block(scene, M.obsidian, px, y, pz); block(scene, M.obsidian, px + 3, y, pz); }
+const sw = document.createElement("canvas");
+sw.width = 16; sw.height = 24;
+const sx = sw.getContext("2d");
+for (let j = 0; j < 24; j++) for (let i = 0; i < 16; i++) {
+  const v = (Math.sin(i * 0.9 + j * 0.5) + Math.sin(j * 0.7 - i * 0.4) + 2) / 4;
+  sx.fillStyle = `rgb(${110 + v * 100},${30 + v * 50},${190 + v * 65})`;
+  sx.fillRect(i, j, 1, 1);
+}
+const up = document.createElement("canvas");
+up.width = 128; up.height = 192;
+const ux = up.getContext("2d"); ux.imageSmoothingEnabled = false; ux.drawImage(sw, 0, 0, 128, 192);
+const swirl = new THREE.CanvasTexture(up);
+swirl.magFilter = swirl.minFilter = THREE.NearestFilter;
+swirl.colorSpace = THREE.SRGBColorSpace;
+const portal = new THREE.Mesh(new THREE.BoxGeometry(2, 3, 0.1), new THREE.MeshStandardMaterial({ map: swirl, emissiveMap: swirl, emissive: "#ffffff", emissiveIntensity: 3.2, roughness: 1 }));
+portal.position.set(px + 1.5, 2.5, pz);
+scene.add(portal);
+const pl = new THREE.PointLight("#a65cff", 22, 0, 2);
+pl.position.set(px + 1.5, 2.5, pz + 1.3);
+scene.add(pl);
+
+/* ---------- torches ---------- */
+const torch = (x, y, z) => {
+  cuboid(scene, 0.12, 0.62, 0.12, new THREE.MeshStandardMaterial({ color: "#6b4a29" }), x, y + 0.31, z);
+  const h = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.16), emissive("#ffb347", 14));
+  h.position.set(x, y + 0.7, z);
+  scene.add(h);
+  const l = new THREE.PointLight("#ffa040", 4, 0, 2);
+  l.position.set(x, y + 0.95, z);
+  scene.add(l);
+};
+torch(px - 0.8, 0, pz + 0.6);
+torch(px + 3.8, 0, pz + 0.6);
+torch(-3.4, 0, 2.4);
+
+/* ---------- plants ---------- */
+const stem = new THREE.MeshStandardMaterial({ color: "#3f7d2c" });
+const flower = (x, z, c) => {
+  cuboid(scene, 0.05, 0.16, 0.05, stem, x, 0.08, z);
+  cuboid(scene, 0.12, 0.12, 0.12, new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 }), x, 0.2, z);
+};
+const tuft = (x, z) => {
+  for (let k = 0; k < 3; k++) { const hh = 0.12 + rnd() * 0.16; cuboid(scene, 0.05, hh, 0.05, stem, x + (rnd() - 0.5) * 0.3, hh / 2, z + (rnd() - 0.5) * 0.3); }
+};
+for (let i = 0; i < 40; i++) {
+  const x = -9 + rnd() * 18, z = -5 + rnd() * 12;
+  if (Math.hypot(x - fx, z - fz) < 2.6) continue;
+  if (rnd() < 0.35) flower(x, z, ["#e84a4a", "#f2d04b", "#7fb2ff", "#f4f4f4"][Math.floor(rnd() * 4)]);
+  else tuft(x, z);
+}
+
+/* ---------- trees ---------- */
+tree(scene, -7, -8, 5, 1);
+tree(scene, -9, -9, 6, 1);
+tree(scene, 9, -8, 6, 1);
+tree(scene, 10, -2, 5);
+tree(scene, -2, -11, 6, 2);
+// blurred foreground bush on the right edge
+for (const [x, y, z] of [[6.5, 0, 5.2], [7.5, 0, 5.2], [7, 1, 5.2], [7.5, 0, 4.2]]) block(scene, M.leaf, x, y, z);
+
+/* ---------- players ---------- */
+const sword = (arm) => {
+  const s = new THREE.Group();
+  s.position.set(0, -0.62, 0.05);
+  cuboid(s, 0.06, 0.2, 0.06, new THREE.MeshStandardMaterial({ color: "#5b3e22" }), 0, -0.05, 0.1);
+  cuboid(s, 0.22, 0.05, 0.06, new THREE.MeshStandardMaterial({ color: "#3a3a40" }), 0, 0.06, 0.1);
+  cuboid(s, 0.07, 0.6, 0.04, new THREE.MeshStandardMaterial({ color: "#7de8e0", metalness: 0.6, roughness: 0.25 }), 0, 0.38, 0.1);
+  s.rotation.x = -1.2;
+  arm.add(s);
+};
+const sit = { legL: -1.5, legR: -1.5, y: -0.33 };
+// player skins from banners/skins (skinNN.png); ?skins=1,10,3,6,4 picks which five
+const pickSkins = (q.get("skins") ?? "1,10,3,6,4").split(",").map(Number);
+const SK = await Promise.all(pickSkins.map((n) => loadSkin(`skins/skin${String(n).padStart(2, "0")}.png`)));
+character(scene, { sk: SK[0], ...sit, x: fx - 0.9, z: fz - 1.9, rot: 0.15, shirt: "#2bb3a0", shirt2: "#24968a", hair: "#2a1b12", armL: -0.5, armR: -0.7, headY: 0.25 });
+character(scene, { sk: SK[1], ...sit, x: fx + 0.4, z: fz - 1.9, rot: -0.2, shirt: "#c2453b", shirt2: "#a8382f", hair: "#d9b45a", pants: "#3a2f2a", armL: -0.9, armR: -0.4, headY: -0.3, headX: 0.1 });
+character(scene, { sk: SK[2], ...sit, x: fx - 2.1, z: fz + 0.3, rot: Math.PI / 2, shirt: "#e0a33a", shirt2: "#c98d2c", hair: "#5a2f17", pants: "#2c3550", armL: -0.6, armR: -1.1 });
+character(scene, { sk: SK[3], x: px + 0.9, z: pz + 2.2, rot: 0.35, shirt: "#6b4bd1", shirt2: "#5a3eb5", hair: "#121212", armR: Math.PI * 0.95, armRz: -0.3, armL: 0.1, headY: -0.2 });
+character(scene, { sk: SK[4], x: fx + 2.6, z: fz + 1.6, rot: -0.9, shirt: "#3b6fd1", shirt2: "#2f5bb0", hair: "#6a3b1e", item: sword, armR: -0.5, legL: 0.35, legR: -0.35, armL: 0.35, headY: 0.4 });
+
+/* ---------- moon ---------- */
+const moon = new THREE.DirectionalLight("#9fb4ff", 1.5);
+moon.position.set(-12, 20, 6);
+scene.add(moon);
+
+/* ---------- camera ---------- */
+// ?w=&h=&fov=&cam=x,y,z&look=x,y,z reframe the shot (e.g. portrait for Instagram)
+const W = +(q.get("w") ?? 1280), H = +(q.get("h") ?? 533);
+const vec = (k, d) => (q.get(k) ?? d).split(",").map(Number);
+const camera = new PhysicalCamera(+(q.get("fov") ?? 34), W / H, 0.3, 200);
+camera.position.set(...vec("cam", "8.2,3.9,9.2"));
+camera.lookAt(...vec("look", "-1.6,2.3,-1.6"));
+camera.focusDistance = camera.position.distanceTo(new THREE.Vector3(fx, 0.8, fz - 0.6));
+camera.fStop = +(q.get("fstop") ?? 0.7);
+camera.apertureBlades = 6;
+camera.updateMatrixWorld();
+clouds(scene, { y: 17, area: [-70, 40, -75, -35], count: 12 });
+
+const status = document.getElementById("status");
+try {
+await renderPT({
+  scene, camera, W, H, S: SCALE, samples: SAMPLES, exposure: +(q.get("exp") ?? 1.5), bounces: 5, tiles: +(q.get("tiles") ?? 4), textureSize: 256,
+  post: { bloom: 0.5, threshold: 0.7, stars: 0, vignette: 0.5 },
+  sky: { tex: skyTex, stars: 1100, moon: { x: +(q.get("mx") ?? 0.9), y: +(q.get("my") ?? 0.12), size: 40 } },
+  onProgress: (n) => (status.textContent = `samples ${n.toFixed(0)} / ${SAMPLES}`),
+  overlay: q.get("text") === "0" ? null : (x, W, H) => textBlock(x, W, H, { title: "ОТКРЫТИЕ", title2: "СЕЗОНА", subtitle: "23 ДЕКАБРЯ · 18:00" }),
+  name: q.get("name") ?? "opening-pt.png",
+});
+status.textContent = "done";
+} catch (e) { status.textContent = "ERROR " + e.message; }
+</script>
+</body>
+</html>

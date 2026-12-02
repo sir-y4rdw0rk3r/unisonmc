@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Banner · Открытие</title>
+<link href="https://fonts.googleapis.com/css2?family=Geologica:wght@500&family=Handjet:wght@800&family=Tiny5&display=swap" rel="stylesheet">
+<style>body{margin:0;background:#111;color:#aaa;font:14px sans-serif}img{width:100%;display:block}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body>
+<img id="preview" alt="">
+<p id="status">rendering…</p>
+<script type="module">
+import { THREE, M, block, cuboid, tree, character, glowCube, torch, nightSky, render, textBlock, rnd, reseed } from "./scene.js";
+
+reseed(42);
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2("#1a1846", 0.022);
+nightSky(scene);
+
+// Ground with a gentle rise at the back
+for (let x = -16; x <= 18; x++)
+  for (let z = -14; z <= 10; z++) {
+    const h = z < -7 ? (rnd() < 0.5 ? 1 : 0) + (z < -10 ? 1 : 0) : 0;
+    for (let y = 0; y <= h; y++) block(scene, y === h ? M.grass : M.dirt, x, y - 1, z);
+  }
+
+// Little stone path to the portal
+for (const [x, z] of [[3, 2], [4, 1], [4, 0], [5, -1], [6, -1], [6, -2]]) {
+  const m = block(scene, M.stone, x, -1, z);
+  m.position.y = -0.47;
+}
+
+// Portal frame
+const px = 6, pz = -4;
+for (let i = 0; i < 4; i++) {
+  block(scene, M.obsidian, px + i, 0, pz);
+  block(scene, M.obsidian, px + i, 4, pz);
+}
+for (let y = 1; y < 4; y++) {
+  block(scene, M.obsidian, px, y, pz);
+  block(scene, M.obsidian, px + 3, y, pz);
+}
+const swirl = document.createElement("canvas");
+swirl.width = 32; swirl.height = 48;
+const sx = swirl.getContext("2d");
+for (let j = 0; j < 48; j++) for (let i = 0; i < 32; i++) {
+  const v = (Math.sin(i * 0.5 + j * 0.3) + Math.sin(j * 0.45 - i * 0.2) + 2) / 4;
+  sx.fillStyle = `rgb(${120 + v * 90},${40 + v * 60},${200 + v * 55})`;
+  sx.fillRect(i, j, 1, 1);
+}
+const swirlTex = new THREE.CanvasTexture(swirl);
+swirlTex.magFilter = THREE.NearestFilter;
+swirlTex.colorSpace = THREE.SRGBColorSpace;
+const portal = new THREE.Mesh(
+  new THREE.PlaneGeometry(2, 3),
+  new THREE.MeshStandardMaterial({ map: swirlTex, emissive: "#a855f7", emissiveMap: swirlTex, emissiveIntensity: 2.2, transparent: true, opacity: 0.92 }),
+);
+portal.position.set(px + 1.5, 2.5, pz);
+scene.add(portal);
+const pl = new THREE.PointLight("#b06cff", 14, 12, 1.4);
+pl.position.set(px + 1.5, 2.5, pz + 1.2);
+scene.add(pl);
+
+// Campfire
+const fx = 2.5, fz = 0.5;
+for (const [w, d, r] of [[1, 0.22, 0.4], [1, 0.22, -0.4], [0.22, 1, 0]]) {
+  const logM = cuboid(scene, w, 0.22, d, M.log, fx, 0.11, fz);
+  logM.rotation.y = r;
+}
+for (const [s, c, x, y, z] of [
+  [0.34, "#ff7a1a", 0, 0.35, 0], [0.26, "#ffb02e", 0.12, 0.62, 0.05], [0.22, "#ffd45a", -0.08, 0.82, -0.04],
+  [0.16, "#fff0a0", 0.04, 1.0, 0.02], [0.2, "#ff8c2a", -0.18, 0.5, 0.12], [0.18, "#ff6a10", 0.2, 0.42, -0.14],
+]) glowCube(scene, s, c, fx + x, y, fz + z, 2.2);
+const fire = new THREE.PointLight("#ff8a3a", 22, 12, 1.5);
+fire.position.set(fx, 1.1, fz);
+fire.castShadow = true;
+fire.shadow.mapSize.set(1024, 1024);
+fire.shadow.bias = -0.002;
+scene.add(fire);
+// a few sparks
+for (let i = 0; i < 8; i++) glowCube(scene, 0.05, "#ffc860", fx + (rnd() - 0.5) * 1.2, 1.3 + rnd() * 1.6, fz + (rnd() - 0.5) * 1.2, 3);
+
+// Logs to sit on
+cuboid(scene, 1.6, 0.4, 0.45, M.log, fx - 0.2, 0.2, fz + 2.1);
+cuboid(scene, 0.45, 0.4, 1.4, M.log, fx - 2.0, 0.2, fz + 0.2);
+
+// Players
+const sword = (arm) => {
+  const s = new THREE.Group();
+  s.position.set(0, -0.62, 0.05);
+  cuboid(s, 0.06, 0.2, 0.06, new THREE.MeshStandardMaterial({ color: "#5b3e22" }), 0, -0.05, 0.1);
+  cuboid(s, 0.22, 0.05, 0.06, new THREE.MeshStandardMaterial({ color: "#3a3a40" }), 0, 0.06, 0.1);
+  cuboid(s, 0.07, 0.6, 0.04, new THREE.MeshStandardMaterial({ color: "#7de8e0", emissive: "#3fc9bd", emissiveIntensity: 0.6, metalness: 0.4, roughness: 0.3 }), 0, 0.38, 0.1);
+  s.rotation.x = -1.2;
+  arm.add(s);
+};
+// sitting on the front log, facing the fire
+character(scene, { x: fx - 0.4, y: -0.3, z: fz + 2.1, rot: Math.PI, shirt: "#2bb3a0", shirt2: "#24968a", hair: "#2a1b12", legL: -1.4, legR: -1.4, armL: -0.6, armR: -0.4 });
+// sitting on the side log
+character(scene, { x: fx - 2.0, y: -0.3, z: fz + 0.3, rot: Math.PI / 2, shirt: "#c2453b", shirt2: "#a8382f", hair: "#e3c26a", pants: "#3a2f2a", legL: -1.4, legR: -1.4, armL: -0.3, armR: -0.9, headX: -0.15 });
+// standing near the portal, waving
+character(scene, { x: px - 0.6, z: pz + 2.2, rot: -0.5, shirt: "#6b4bd1", shirt2: "#5a3eb5", hair: "#121212", armR: Math.PI, armRz: -0.35, armL: 0.1, headY: 0.3 });
+// arriving with a sword
+character(scene, { x: fx + 3.6, z: fz + 2.6, rot: -2.4, shirt: "#3b6fd1", shirt2: "#2f5bb0", hair: "#6a3b1e", item: sword, armR: -0.5, legL: 0.35, legR: -0.35, armL: 0.35 });
+
+// Trees and torches
+tree(scene, -1, -6, 5);
+tree(scene, 12, -5, 6);
+tree(scene, 15, 3, 5);
+tree(scene, -6, -10, 6, 1);
+tree(scene, 9, -11, 5, 1);
+torch(scene, px - 1, 0, pz + 0.5);
+torch(scene, px + 4, 0, pz + 0.5);
+torch(scene, 9, 0, 3);
+
+// Moonlight and ambient
+const hemi = new THREE.HemisphereLight("#7080e0", "#241a40", 1.0);
+scene.add(hemi);
+const moon = new THREE.DirectionalLight("#a9bcff", 1.6);
+moon.position.set(-14, 22, 10);
+moon.castShadow = true;
+moon.shadow.mapSize.set(2048, 2048);
+Object.assign(moon.shadow.camera, { left: -22, right: 22, top: 22, bottom: -22, near: 1, far: 70 });
+moon.shadow.bias = -0.0005;
+scene.add(moon);
+
+// Camera: scene on the right, room for text on the left
+const W = 1280, H = 533;
+const camera = new THREE.PerspectiveCamera(34, W / H, 0.5, 200);
+camera.position.set(11.5, 7.2, 12.5);
+camera.lookAt(0.6, 1.3, -1.8);
+
+const focus = camera.position.distanceTo(new THREE.Vector3(fx, 1, fz));
+await render({
+  scene, camera, W, H, S: 2, focus, aperture: 0.00035, maxblur: 0.006, bloom: [0.55, 0.5, 0.86], exposure: 1.35,
+  overlay: (x, W, H) => textBlock(x, W, H, { title: "ОТКРЫТИЕ", title2: "СЕЗОНА", subtitle: "23 ДЕКАБРЯ · 18:00" }),
+  name: "opening.png",
+});
+document.getElementById("status").textContent = "done";
+</script>
+</body>
+</html>

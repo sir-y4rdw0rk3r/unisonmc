@@ -1,0 +1,72 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>UnisonMC logo</title>
+<link href="https://fonts.googleapis.com/css2?family=Geologica:wght@700&display=block" rel="stylesheet">
+<style>body{margin:0;background:#888;font:14px sans-serif}canvas{display:block;margin:12px auto;max-width:96vw;background:repeating-conic-gradient(#999 0 25%,#bbb 0 50%) 0 0/20px 20px}</style>
+</head><body><p id="s">…</p>
+<script type="module">
+// UnisonMC logo set built from src/sapling.png. Every variant is saved as its own PNG.
+const INK = "#eef0f6", MUTED = "#7c84a8", TILE = "#161a33", PAPER = "#f3f0e8", DARK = "#141626", DARK_MUTED = "#6f78a6";
+
+// load the sapling, drop a white background if there is one, crop to its pixels
+async function loadSapling(src) {
+  const img = new Image(); img.src = src; await img.decode();
+  const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+  const x = c.getContext("2d"); x.drawImage(img, 0, 0);
+  const id = x.getImageData(0, 0, c.width, c.height), d = id.data;
+  let x0 = c.width, y0 = c.height, x1 = 0, y1 = 0;
+  for (let y = 0; y < c.height; y++) for (let i = 0; i < c.width; i++) {
+    const p = (y * c.width + i) * 4;
+    if (d[p] > 240 && d[p + 1] > 240 && d[p + 2] > 240) d[p + 3] = 0;
+    if (d[p + 3] > 20) { x0 = Math.min(x0, i); x1 = Math.max(x1, i); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  }
+  x.putImageData(id, 0, 0);
+  const out = document.createElement("canvas"); out.width = x1 - x0 + 1; out.height = y1 - y0 + 1;
+  out.getContext("2d").drawImage(c, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+  return out;
+}
+const SAP = await loadSapling("src/sapling.png");
+
+// draw the sapling centred at (cx, cy), fitting inside a box of w×h, pixels kept sharp
+function sap(x, cx, cy, w, h) {
+  const k = Math.min(w / SAP.width, h / SAP.height), dw = SAP.width * k, dh = SAP.height * k;
+  x.imageSmoothingEnabled = false; x.drawImage(SAP, Math.round(cx - dw / 2), Math.round(cy - dh / 2), Math.round(dw), Math.round(dh));
+  return dw;
+}
+function canvas(w, h, draw) { const c = document.createElement("canvas"); c.width = w; c.height = h; draw(c.getContext("2d")); return c; }
+function tile(x, s, bg) { x.fillStyle = bg; x.beginPath(); x.roundRect(0, 0, s, s, s * 0.22); x.fill(); sap(x, s / 2, s / 2, s * 0.7, s * 0.74); }
+// avatar: the sapling sits further back (about half the circle) at a whole-number scale, so pixels stay even
+function circle(x, s, bg) {
+  x.fillStyle = bg; x.beginPath(); x.arc(s / 2, s / 2, s / 2, 0, Math.PI * 2); x.fill();
+  const k = Math.max(1, Math.round((s * 0.56) / SAP.height));
+  sap(x, s / 2, s / 2, SAP.width * k, SAP.height * k);
+}
+function wordmark(ink, sub) {
+  const H = 420, size = 230, probe = document.createElement("canvas").getContext("2d");
+  probe.font = `700 ${size}px Geologica`;
+  const tw = probe.measureText("unisonmc").width, sapW = (SAP.width / SAP.height) * 380, gap = 60;
+  return canvas(Math.ceil(20 + sapW + gap + tw + 20), H, (x) => {
+    sap(x, 20 + sapW / 2, H / 2, sapW, 380);
+    x.font = `700 ${size}px Geologica`; x.textBaseline = "alphabetic";
+    const X = 20 + sapW + gap, Y = H / 2 + size * 0.36;
+    x.fillStyle = ink; x.fillText("unison", X, Y);
+    x.fillStyle = sub; x.fillText("mc", X + x.measureText("unison").width, Y);
+  });
+}
+
+await document.fonts.load("700 230px Geologica", "unisonmc");
+const out = {
+  "logo-sapling.png": canvas(1024, 1024, (x) => sap(x, 512, 512, 900, 960)),
+  "logo-icon.png": canvas(1024, 1024, (x) => tile(x, 1024, TILE)),
+  "logo-icon-light.png": canvas(1024, 1024, (x) => tile(x, 1024, PAPER)),
+  "logo-avatar.png": canvas(1024, 1024, (x) => circle(x, 1024, TILE)),
+  "logo-avatar-telegram.png": canvas(640, 640, (x) => circle(x, 640, TILE)),
+  "logo-avatar-light.png": canvas(1024, 1024, (x) => circle(x, 1024, PAPER)),
+  "logo-wordmark-dark-bg.png": wordmark(INK, MUTED),
+  "logo-wordmark-light-bg.png": wordmark(DARK, DARK_MUTED),
+};
+for (const [name, c] of Object.entries(out)) {
+  document.body.appendChild(c);
+  await fetch(`/save?name=${name}`, { method: "POST", body: c.toDataURL("image/png") });
+}
+document.getElementById("s").textContent = "done";
+</script></body></html>

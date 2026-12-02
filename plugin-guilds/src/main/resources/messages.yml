@@ -1,0 +1,134 @@
+# Все сообщения плагина в формате MiniMessage: https://docs.advntr.dev/minimessage/format
+# Плейсхолдеры:
+#   <guild>   значок и название гильдии в её цвете
+#   <name>    название гильдии без цвета
+#   <icon>    значок гильдии в её цвете
+#   <gcolor>  тег цвета гильдии: <gcolor>текст</gcolor>
+#   <player>, <seconds>, <count> и другие указаны рядом с сообщением.
+
+prefix: "<#5eead4>Гильдии</#5eead4> <dark_gray>»</dark_gray> "
+
+common:
+  players-only: "<red>Эта команда только для игроков."
+  no-permission: "<red>Недостаточно прав."
+  loading: "<red>Данные гильдий ещё загружаются, попробуй через пару секунд."
+  not-logged-in: "<red>Сначала войди в аккаунт через <white>/login</white>."
+  no-guild: "<red>Ты не состоишь в гильдии."
+  not-leader: "<red>Это может сделать только лидер гильдии."
+  player-not-found: "<red>Игрок <white><player></white> не найден в гильдиях."
+  player-offline: "<red>Игрок <white><player></white> не в сети."
+  guild-not-found: "<red>Гильдия <white><name></white> не найдена."
+  reloaded: "<green>Настройки и сообщения перезагружены."
+
+help:
+  - "<#5eead4><b>Гильдии UNISONMC</b></#5eead4>"
+  - "<white>/guild create <название></white> <gray>создать гильдию"
+  - "<white>/guild invite <ник></white> <gray>пригласить игрока"
+  - "<white>/guild accept</white> <gray>/</gray> <white>deny</white> <gray>принять или отклонить приглашение"
+  - "<white>/guild kick <ник></white> <gray>исключить игрока"
+  - "<white>/guild leave</white> <gray>выйти из гильдии"
+  - "<white>/guild transfer <ник></white> <gray>передать лидерство"
+  - "<white>/guild disband</white> <gray>удалить гильдию"
+  - "<white>/guild info <название></white> <gray>и</gray> <white>/guild list</white> <gray>информация"
+  - "<white>/gc <сообщение></white> <gray>чат гильдии"
+
+create:
+  usage: "<red>Напиши название: <white>/guild create <название></white>"
+  already-in-guild: "<red>Ты уже в гильдии <guild><red>. Сначала выйди из неё."
+  invalid-name: "<red>Название: от <min> до <max> символов, только буквы, цифры, _ и -."
+  reserved-name: "<red>Название <white><name></white> занято системой, выбери другое."
+  name-taken: "<red>Гильдия <white><name></white> уже есть."
+  no-colors: "<red>В config.yml не настроены цвета, создать гильдию нельзя. Напиши админу."
+  cancelled: "<gray>Создание гильдии отменено."
+  done: "<green>Гильдия <guild> <green>создана, ты её лидер. Зови друзей: <white>/guild invite <ник></white>"
+  broadcast: "<gray><white><player></white> основал гильдию <guild><gray>."
+
+menu:
+  logos-title: "Logos"
+  colors-title: "Colors"
+  logo-lore:
+    - "<gray><code>"
+    - "<yellow>Нажми, чтобы выбрать"
+  logo-selected-lore:
+    - "<gray><code>"
+    - "<green>Выбрано"
+  color-lore:
+    - "<gray>Так будет в табе: <preview>"
+    - "<dark_gray><hex>"
+    - "<yellow>Нажми, чтобы создать гильдию"
+  preview-name: "<white><icon> <name>"
+  preview-lore:
+    - "<gray>Выбери цвет гильдии"
+  prev-page: "<yellow>← Назад"
+  next-page: "<yellow>Вперёд →"
+  page: "<gray>Страница <page> из <pages>"
+  back: "<yellow>← К логотипам"
+  close: "<red>Закрыть"
+
+invite:
+  self: "<red>Нельзя пригласить самого себя."
+  target-in-guild: "<red><white><player></white> уже состоит в гильдии."
+  already-invited: "<red><white><player></white> уже приглашён, ждём ответа."
+  sent: "<green>Приглашение отправлено игроку <white><player></white>, действует <seconds> сек."
+  received: "<white><player></white> <gray>зовёт тебя в гильдию <guild><gray>. <accept><green><b>[Принять]</b></green></accept> <deny><red><b>[Отклонить]</b></red></deny>"
+  accept-hover: "<green>Вступить в гильдию"
+  deny-hover: "<red>Отказаться"
+  expired: "<gray>Приглашение в гильдию <guild> <gray>истекло."
+  expired-inviter: "<gray>Приглашение для <white><player></white> истекло."
+
+accept:
+  none: "<red>У тебя нет приглашений."
+  choose: "<gray>У тебя несколько приглашений: <list><gray>. Напиши <white>/guild accept <название></white>."
+  not-invited: "<red>Тебя не приглашали в гильдию <white><name></white>."
+  joined: "<green>Ты вступил в гильдию <guild><green>!"
+  member-joined: "<white><player></white> <gray>вступил в гильдию."
+
+deny:
+  done: "<gray>Ты отклонил приглашение в гильдию <guild><gray>."
+  inviter: "<white><player></white> <gray>отклонил приглашение."
+
+kick:
+  self: "<red>Себя исключить нельзя. Чтобы уйти, используй <white>/guild leave</white>."
+  leader: "<red>Лидера исключить нельзя."
+  not-member: "<red><white><player></white> не состоит в твоей гильдии."
+  done: "<green><white><player></white> исключён из гильдии <guild><green>."
+  target: "<red>Тебя исключили из гильдии <guild><red>."
+  members: "<white><player></white> <gray>исключён из гильдии."
+
+leave:
+  leader: "<red>Лидер не может выйти. Передай лидерство: <white>/guild transfer <ник></white>, или удали гильдию: <white>/guild disband</white>."
+  done: "<gray>Ты вышел из гильдии <guild><gray>."
+  members: "<white><player></white> <gray>вышел из гильдии."
+
+transfer:
+  self: "<red>Ты и так лидер."
+  not-member: "<red><white><player></white> не состоит в твоей гильдии."
+  confirm: "<yellow>Передать лидерство игроку <white><player></white>? Подтверди за <seconds> сек: <white>/guild transfer <player> confirm</white>"
+  no-pending: "<red>Сначала введи <white>/guild transfer <ник></white>."
+  done: "<green>Лидер гильдии теперь <white><player></white>."
+  new-leader: "<green>Теперь ты лидер гильдии <guild><green>."
+  members: "<gray>Новый лидер гильдии: <white><player></white>."
+
+disband:
+  confirm: "<yellow>Удалить гильдию <guild><yellow>? Это нельзя отменить. Подтверди за <seconds> сек: <white>/guild disband confirm</white>"
+  admin-confirm: "<yellow>Удалить гильдию <guild><yellow>? Повтори команду за <seconds> сек."
+  no-pending: "<red>Сначала введи <white>/guild disband</white>."
+  done: "<gray>Гильдия <guild> <gray>удалена."
+  members: "<red>Гильдия <guild> <red>распущена."
+
+info:
+  lines:
+    - "<gcolor><b><icon> <name></b></gcolor>"
+    - "<gray>Лидер: <white><leader></white>"
+    - "<gray>Создана: <white><date></white>"
+    - "<gray>Участники (<count>): <white><members></white>"
+  usage: "<red>Ты не в гильдии. Укажи название: <white>/guild info <название></white>"
+
+list:
+  header: "<gray>Гильдии сервера: <white><count></white>"
+  entry: "<guild> <dark_gray>·</dark_gray> <gray><count> чел.</gray>"
+  empty: "<gray>Пока нет ни одной гильдии. Создай первую: <white>/guild create <название></white>"
+
+chat:
+  usage: "<red>Напиши сообщение: <white>/gc <текст></white>"
+  format: "<dark_gray>[</dark_gray><gcolor><icon> <name></gcolor><dark_gray>]</dark_gray> <white><player></white><dark_gray>:</dark_gray> <gray><message>"

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Skins lineup</title>
+<link href="https://fonts.googleapis.com/css2?family=Geologica:wght@500&family=Handjet:wght@800&family=Tiny5&display=swap" rel="stylesheet">
+<style>body{margin:0;background:#111;color:#aaa;font:14px sans-serif}img{width:100%;display:block}</style>
+<script type="importmap">{"imports":{
+"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+"three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+}}</script>
+</head>
+<body>
+<p id="status">loading…</p>
+<img id="preview" alt="">
+<script type="module">
+// Quick raster check of every skin in banners/skins: front row and back row.
+import { THREE, M, block, character, loadSkin, render } from "./scene.js";
+const status = document.getElementById("status");
+try {
+  const skins = await Promise.all(Array.from({ length: 10 }, (_, i) => loadSkin(`skins/skin${String(i + 1).padStart(2, "0")}.png`)));
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color("#1b2140");
+  scene.add(new THREE.HemisphereLight("#dfe6ff", "#3a3020", 1.6));
+  const sun = new THREE.DirectionalLight("#ffffff", 2.2);
+  sun.position.set(4, 8, 10); scene.add(sun);
+  for (let x = -11; x <= 11; x++) for (let z = -3; z <= 2; z++) block(scene, M.grass, x, -1, z);
+  skins.forEach((sk, i) => {
+    const x = -9 + i * 2;
+    character(scene, { sk, x, z: 0.6, rot: 0.25, armL: 0.25, armR: -0.25, headY: -0.15 });
+    character(scene, { sk, x, z: -2.6, rot: Math.PI - 0.25, armL: -0.2, armR: 0.2 });
+  });
+  const W = 2000, H = 560;
+  const camera = new THREE.PerspectiveCamera(30, W / H, 0.1, 200);
+  camera.position.set(0, 2.4, 13.5);
+  camera.lookAt(0, 1.0, -0.6);
+  await render({ scene, camera, W, H, S: 1, bloom: [0.05, 0.4, 0.95], exposure: 1.0, name: "skins-lineup.png" });
+  status.textContent = "done slim=" + skins.map((s) => (s.slim ? 1 : 0)).join("");
+} catch (e) { status.textContent = "ERROR " + e.message; console.error(e); }
+</script>
+</body>
+</html>

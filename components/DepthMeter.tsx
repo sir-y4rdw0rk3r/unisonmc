@@ -13,6 +13,9 @@ export default function DepthMeter({ sections }: { sections: Section[] }) {
   const [layer, setLayer] = useState("");
   const [marks, setMarks] = useState<Record<string, number>>({});
   const [active, setActive] = useState("");
+  // At the very top the header row is on screen; the compact meter hides there
+  // on narrow screens so it never covers the Discord / Telegram links.
+  const [atTop, setAtTop] = useState(true);
 
   useEffect(() => {
     let tops: { id: string; top: number }[] = [];
@@ -44,6 +47,7 @@ export default function DepthMeter({ sections }: { sections: Section[] }) {
     // Runs at most once per frame and touches no layout: geometry is cached.
     const update = () => {
       raf = 0;
+      setAtTop(window.scrollY < 90);
       const mid = window.scrollY + window.innerHeight * 0.5;
       setY(worldY(mid, g));
       setLayer(layerOf(mid, g));
@@ -84,7 +88,7 @@ export default function DepthMeter({ sections }: { sections: Section[] }) {
   }, [sections]);
 
   return (
-    <aside className="depth" aria-label="Навигация по глубине">
+    <aside className={atTop ? "depth depth--top" : "depth"} aria-label="Навигация по глубине">
       <div className="depth__now">
         <span className="depth__y">
           Y <b>{y ?? 64}</b>

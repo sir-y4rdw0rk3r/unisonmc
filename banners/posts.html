@@ -1,0 +1,1010 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Post images</title>
+<link href="https://fonts.googleapis.com/css2?family=Geologica:wght@500;700;800&display=block" rel="stylesheet">
+<style>body{margin:0;background:#111;color:#aaa;font:14px sans-serif}</style>
+<script type="importmap">{"imports":{
+"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+"three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+}}</script>
+</head>
+<body>
+<p id="status">loading…</p>
+<script type="module">
+// One unique diorama per UNISONMC post, in one shared look: studio gradient,
+// coloured key + rim light, ambient occlusion, depth of field, colour grade,
+// bold title top-left and the logo bottom-left.
+// Telegram 1280×720, Instagram 1080×1350. ?only=02,13a renders just those.
+import { THREE, M, atlas, boxGeo, character, loadSkin, rnd, reseed } from "./scene.js";
+import * as TX from "./textures.js";
+import * as T2 from "./textures2.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
+import { BokehPass } from "three/addons/postprocessing/BokehPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+
+const status = document.getElementById("status");
+const q = new URLSearchParams(location.search);
+const only = q.get("only")?.split(",");
+
+const SK = await Promise.all(Array.from({ length: 10 }, (_, i) => loadSkin(`skins/skin${String(i + 1).padStart(2, "0")}.png`)));
+const logo = new Image(); logo.src = "src/logo-3d.png"; await logo.decode();
+await Promise.all([
+  document.fonts.load("800 90px Geologica", "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ UNISON AWARDS 0123456789"),
+  document.fonts.load("700 30px Geologica", "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ 0123456789 · y4rdw0rk3r d0minium sunnibunnee FABRIC SIMPLE VOICE CHAT"),
+  document.fonts.load("500 22px Geologica", "unisonmc.online"),
+]);
+
+/* ================= textures and block materials ================= */
+function tx(arr, rim = 0.12) {
+  const c = document.createElement("canvas"); c.width = c.height = 16; const x = c.getContext("2d");
+  for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) {
+    const o = (j * 16 + i) * 3, e = rim && (i === 0 || j === 0 || i === 15 || j === 15) ? 1 - rim : 1;
+    x.fillStyle = `rgb(${arr[o] * e},${arr[o + 1] * e},${arr[o + 2] * e})`; x.fillRect(i, j, 1, 1);
+  }
+  const up = document.createElement("canvas"); up.width = up.height = 128; const ux = up.getContext("2d");
+  ux.imageSmoothingEnabled = false; ux.drawImage(c, 0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(up); t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const std = (map, extra = {}) => new THREE.MeshStandardMaterial({ map, roughness: 0.92, metalness: 0, ...extra });
+const glowMat = (map, k = 2) => std(map, { emissive: "#ffffff", emissiveMap: map, emissiveIntensity: k });
+const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.9, ...extra });
+const glow = (color, k = 4) => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: k, roughness: 1 });
+// grass-like side: base texture with a coloured cap dripping from the top
+function capped(base, capPal, seed = 3) {
+  const t = base.slice(); let s = seed;
+  const r = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  const P = capPal.map((h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]);
+  for (let x = 0; x < 16; x++) { const d = 2 + Math.floor(r() * 2) + (r() < 0.25 ? 2 : 0); for (let y = 0; y < d; y++) { const c = P[Math.floor(r() * P.length)]; const o = (y * 16 + x) * 3; t[o] = c[0]; t[o + 1] = c[1]; t[o + 2] = c[2]; } }
+  return t;
+}
+const side6 = (side, top, bottom = top) => atlas([side, side, top, bottom, side, side]);
+
+const dirtT = tx(TX.dirt(13)), stoneArr = TX.stone(14);
+const B = {
+  grass: M.grass, dirt: M.dirt, stone: M.stone, log: M.log, leaf: M.leaf, obsidian: M.obsidian, plank: M.plank,
+  sand: std(tx(T2.sand())), gravel: std(tx(T2.gravel())), path: side6(tx(capped(TX.dirt(40), ["#9a7e4a", "#a88a54"])), tx(T2.path()), dirtT),
+  sandstone: side6(tx(T2.sandstoneSide()), tx(T2.sandstoneTop())),
+  snow: std(tx(T2.snow(), 0.05)), snowGrass: side6(tx(capped(TX.dirt(41), ["#eef4fb", "#ffffff", "#dfe8f4"])), tx(T2.snow(), 0.05), dirtT),
+  ice: std(tx(T2.ice(), 0.05), { roughness: 0.25 }),
+  cobble: std(tx(T2.cobble())), mossy: std(tx(T2.mossy(T2.cobble(61)))), bricksStone: std(tx(T2.stoneBricks())), mossyBricks: std(tx(T2.mossy(T2.stoneBricks(62), 63))),
+  deepslate: std(tx(T2.deepslate())),
+  coalOre: std(tx(T2.ore(stoneArr, ["#1a1a1a", "#2a2a2a", "#3a3a3a"]))),
+  ironOre: std(tx(T2.ore(stoneArr, ["#b08a6a", "#d4a888", "#e8c8a8"], 12))),
+  goldOre: std(tx(T2.ore(stoneArr, ["#b8860b", "#f2c230", "#fff08a"], 13))),
+  diamondOre: std(tx(T2.ore(stoneArr, ["#1f9d8f", "#4fe0d0", "#c8fff8"], 14)), { emissive: "#2fd0c0", emissiveIntensity: 0.15 }),
+  redstoneOre: std(tx(T2.ore(stoneArr, ["#8a1010", "#d42020", "#ff6060"], 15)), { emissive: "#ff2020", emissiveIntensity: 0.12 }),
+  netherrack: std(tx(T2.netherrack())), crimson: side6(tx(capped(T2.netherrack(70), ["#8f1b1f", "#a3242a", "#b52e33"])), tx(T2.crimsonTop()), tx(T2.netherrack(71))),
+  magma: glowMat(tx(T2.magma()), 1.4), glowstone: glowMat(tx(T2.glowstone()), 2.2),
+  endStone: std(tx(T2.endStone())), bricks: std(tx(T2.bricks())),
+  gold: std(tx(T2.goldBlock(), 0), { metalness: 0.55, roughness: 0.35 }), iron: std(tx(T2.ironBlock(), 0), { metalness: 0.5, roughness: 0.35 }),
+  diamond: std(tx(T2.diamondBlock(), 0), { metalness: 0.3, roughness: 0.3, emissive: "#1fb0a0", emissiveIntensity: 0.15 }),
+  water: std(tx(T2.water(), 0), { roughness: 0.12, metalness: 0.1, emissive: "#1f4fa8", emissiveIntensity: 0.25 }),
+  lava: glowMat(tx(T2.lava(), 0), 2.2),
+  spruceLog: side6(tx(T2.logSide(["#2e2014", "#3a2a1a", "#463220", "#523a26"], 80)), tx(TX.logTop(81))),
+  spruceLeaf: std(tx(T2.leaves(["#1a3324", "#21402c", "#284c34", "#30583c"], 82, 0.1, "#0c1a10"))),
+  sprucePlank: std(tx(T2.planks(["#4a3420", "#5a4028", "#6a4c30", "#7a5838"], 83))),
+  birchLog: side6(tx(T2.birchSide()), tx(TX.logTop(84))),
+  birchLeaf: std(tx(T2.leaves(["#4f7a2a", "#5f8f34", "#6fa23e", "#80b448"], 85))),
+  darkPlank: std(tx(T2.planks(["#2e1f12", "#3a2818", "#46311e", "#523a24"], 86))),
+  cherryLeaf: std(tx(T2.leaves(["#e88ab0", "#f29cc0", "#f8b0d0", "#ffc8e0"], 87, 0.08, "#b0587a"))),
+  bookshelf: side6(tx(T2.bookshelf()), tx(TX.planks(19))),
+  hay: side6(tx(T2.hay()), tx(T2.noisy(["#a8841c", "#c29c26", "#d6b032"], 90))),
+  lampOn: glowMat(tx(T2.lamp(true)), 2.4), lampOff: std(tx(T2.lamp(false))),
+  caution: std(tx(T2.stripes("#f2c230", "#1a1a1a"), 0)), crate: side6(tx(T2.crate()), tx(TX.planks(19))),
+  quartz: std(tx(T2.noisy(["#e8e2da", "#efe9e2", "#f5f0ea", "#ffffff"], 91, 0.3, 0.3), 0.04)),
+  purple: std(tx(T2.noisy(["#6a3a9a", "#7a46aa", "#8a52ba"], 92, 0.5, 0.4))),
+};
+const WOOL = {};
+for (const [k, p] of Object.entries({
+  red: ["#8f1d1d", "#a62626", "#bb3030", "#c83a3a"], white: ["#d8d8d8", "#e4e4e4", "#eeeeee", "#f6f6f6"], blue: ["#1f3f8f", "#2648a6", "#3054bb", "#3a60c8"],
+  gold: ["#b8860b", "#d4a017", "#e8b923", "#f5cd3a"], teal: ["#127a74", "#16918a", "#1aa89f", "#20bdb3"], purple: ["#5a1f8f", "#6a26a6", "#7a30bb", "#8a3ac8"],
+  green: ["#2f6a1f", "#3a7f26", "#46942e", "#52a838"], pink: ["#c8608a", "#d870a0", "#e880b0", "#f090c0"], black: ["#141418", "#1c1c22", "#24242c", "#2c2c36"],
+  orange: ["#c25a10", "#d86a18", "#e87a22", "#f08a30"],
+})) WOOL[k] = std(tx(T2.wool(p, k.length * 7)));
+
+/* ================= block world (instanced) ================= */
+class World {
+  constructor() { this.m = new Map(); }
+  k(x, y, z) { return `${x},${y},${z}`; }
+  set(x, y, z, m) { this.m.set(this.k(x, y, z), { x, y, z, m }); return this; }
+  del(x, y, z) { this.m.delete(this.k(x, y, z)); }
+  has(x, y, z) { return this.m.has(this.k(x, y, z)); }
+  fill(x0, x1, y0, y1, z0, z1, m) { for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) this.set(x, y, z, typeof m === "function" ? m(x, y, z) : m); return this; }
+  build(s) {
+    const groups = new Map();
+    for (const b of this.m.values()) {
+      const { x, y, z } = b;
+      if (this.has(x + 1, y, z) && this.has(x - 1, y, z) && this.has(x, y + 1, z) && this.has(x, y - 1, z) && this.has(x, y, z + 1) && this.has(x, y, z - 1)) continue;
+      if (!groups.has(b.m)) groups.set(b.m, []);
+      groups.get(b.m).push(b);
+    }
+    const m4 = new THREE.Matrix4();
+    for (const [m, list] of groups) {
+      const im = new THREE.InstancedMesh(boxGeo(1, 1, 1, m), m.isAtlas ? m.material : m, list.length);
+      list.forEach((b, i) => { m4.makeTranslation(b.x, b.y + 0.5, b.z); im.setMatrixAt(i, m4); });
+      im.castShadow = im.receiveShadow = true;
+      s.add(im);
+    }
+  }
+}
+// ground: top block per column at height h(x,z) (top surface at y=h)
+function ground(W, x0, x1, z0, z1, h = () => 0, { top = B.grass, under = B.dirt, deep = B.stone, depth = 3 } = {}) {
+  for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+    const H = typeof h === "function" ? h(x, z) : h;
+    if (H === null) continue;
+    for (let y = H - depth; y < H; y++) W.set(x, y, z, y === H - 1 ? (typeof top === "function" ? top(x, z) : top) : y >= H - 3 ? under : deep);
+  }
+}
+const n2 = (x, z, s = 1) => (Math.sin(x * 0.37 + s) + Math.sin(z * 0.29 + s * 2) + Math.sin((x + z) * 0.21 + s * 3)) / 3;
+
+/* ================= props ================= */
+const box = (s, w, h, d, m, x, y, z, rx = 0, ry = 0, rz = 0) => {
+  const me = new THREE.Mesh(boxGeo(w, h, d, m), m.isAtlas ? m.material : m);
+  me.position.set(x, y, z); me.rotation.set(rx, ry, rz); me.castShadow = me.receiveShadow = true; s.add(me); return me;
+};
+const light = (s, color, power, x, y, z, dist = 12, shadow = false) => {
+  const l = new THREE.PointLight(color, power, dist, 1.7); l.position.set(x, y, z);
+  if (shadow) { l.castShadow = true; l.shadow.mapSize.set(512, 512); l.shadow.bias = -0.002; }
+  s.add(l); return l;
+};
+function oak(W, x, y, z, h = 5, log = B.log, leaf = B.leaf, wide = 2) {
+  for (let k = 0; k < h; k++) W.set(x, y + k, z, log);
+  for (let dx = -wide; dx <= wide; dx++) for (let dz = -wide; dz <= wide; dz++) for (const dy of [h - 2, h - 1]) {
+    if (Math.abs(dx) === wide && Math.abs(dz) === wide && rnd() < 0.6) continue;
+    if (dx === 0 && dz === 0) continue;
+    W.set(x + dx, y + dy, z + dz, leaf);
+  }
+  for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) { if (Math.abs(dx) + Math.abs(dz) === 2 && rnd() < 0.5) continue; W.set(x + dx, y + h, z + dz, leaf); }
+  W.set(x, y + h + 1, z, leaf);
+}
+function spruce(W, x, y, z, h = 8, snowy = false) {
+  for (let k = 0; k < h; k++) W.set(x, y + k, z, B.spruceLog);
+  for (let k = 2; k <= h; k++) {
+    let rr = Math.min(3, Math.floor((h - k + 1) / 2));
+    if ((h - k) % 2 === 1) rr = Math.max(0, rr - 1);
+    for (let dx = -rr; dx <= rr; dx++) for (let dz = -rr; dz <= rr; dz++) {
+      const d = Math.abs(dx) + Math.abs(dz);
+      if (d > rr + (rr >= 2 ? 1 : 0) || (dx === 0 && dz === 0 && k < h)) continue;
+      W.set(x + dx, y + k, z + dz, snowy && d >= rr && (h - k) % 2 === 0 && rnd() < 0.35 ? B.snow : B.spruceLeaf);
+    }
+  }
+  W.set(x, y + h + 1, z, snowy ? B.snow : B.spruceLeaf);
+}
+function grassBlades(s, x0, x1, z0, z1, n, { y = () => 0, hMin = 0.25, hMax = 0.8, cols = ["#3f7f22", "#4f9a2c", "#5fae34", "#76c04b", "#2f6419"], w = 0.06, skip = () => false } = {}) {
+  const im = new THREE.InstancedMesh(new THREE.BoxGeometry(w, 1, w), mat("#ffffff", { roughness: 0.8 }), n);
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color();
+  let k = 0;
+  for (let i = 0; i < n * 3 && k < n; i++) {
+    const x = x0 + rnd() * (x1 - x0), z = z0 + rnd() * (z1 - z0);
+    if (skip(x, z)) continue;
+    const h = hMin + rnd() * (hMax - hMin), yy = y(Math.round(x), Math.round(z));
+    if (yy === null) continue;
+    e.set((rnd() - 0.5) * 0.35, rnd() * 3, (rnd() - 0.5) * 0.35); q.setFromEuler(e);
+    m4.compose(new THREE.Vector3(x, yy + h / 2, z), q, new THREE.Vector3(1, h, 1));
+    im.setMatrixAt(k, m4); im.setColorAt(k, c.set(cols[Math.floor(rnd() * cols.length)])); k++;
+  }
+  im.count = k; im.castShadow = true; im.receiveShadow = true; s.add(im);
+}
+function flowers(s, x0, x1, z0, z1, n, y = () => 0, cols = ["#e84a4a", "#f2d04b", "#7fb2ff", "#f4f4f4", "#ff8ad0"]) {
+  for (let i = 0; i < n; i++) {
+    const x = x0 + rnd() * (x1 - x0), z = z0 + rnd() * (z1 - z0), yy = y(Math.round(x), Math.round(z));
+    if (yy === null) continue;
+    box(s, 0.05, 0.3, 0.05, mat("#3f7d2c"), x, yy + 0.15, z);
+    box(s, 0.16, 0.12, 0.16, mat(cols[i % cols.length]), x, yy + 0.34, z);
+  }
+}
+function particles(s, n, [x0, x1], [y0, y1], [z0, z1], color, size = 0.06, k = 4) {
+  const g = glow(color, k);
+  const im = new THREE.InstancedMesh(new THREE.BoxGeometry(size, size, size), g, n);
+  const m4 = new THREE.Matrix4();
+  for (let i = 0; i < n; i++) { m4.makeTranslation(x0 + rnd() * (x1 - x0), y0 + rnd() * (y1 - y0), z0 + rnd() * (z1 - z0)); im.setMatrixAt(i, m4); }
+  s.add(im); return im;
+}
+function confetti(s, n, area, cols) { for (const c of cols) particles(s, Math.floor(n / cols.length), ...area, c, 0.09, 1.2); }
+function torch(s, x, y, z, power = 5) {
+  box(s, 0.12, 0.62, 0.12, mat("#6b4a29"), x, y + 0.31, z);
+  box(s, 0.16, 0.16, 0.16, glow("#ffb347", 8), x, y + 0.7, z);
+  light(s, "#ffa040", power, x, y + 0.95, z, 9);
+}
+function lantern(s, x, y, z, power = 5, color = "#ffb347") {
+  box(s, 0.34, 0.06, 0.34, mat("#2c2c32", { metalness: 0.6 }), x, y + 0.42, z);
+  box(s, 0.3, 0.36, 0.3, mat("#3a3a42", { metalness: 0.6, roughness: 0.5 }), x, y + 0.2, z);
+  box(s, 0.22, 0.26, 0.31, glow(color, 6), x, y + 0.2, z);
+  box(s, 0.31, 0.26, 0.22, glow(color, 6), x, y + 0.2, z);
+  if (power) light(s, color, power, x, y + 0.25, z, 9);
+}
+function candle(s, x, y, z, power = 1.5) {
+  box(s, 0.09, 0.3, 0.09, mat("#efe4c8"), x, y + 0.15, z);
+  box(s, 0.05, 0.08, 0.05, glow("#ffc860", 10), x, y + 0.35, z);
+  if (power) light(s, "#ffb060", power, x, y + 0.45, z, 5);
+}
+function chest(s, x, y, z, rot = 0, open = false) {
+  const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = rot; s.add(g);
+  const wood = mat("#8a5a2b"), dark = mat("#4a2f15"), metal = mat("#c7c7cf", { metalness: 0.6, roughness: 0.4 });
+  box(g, 0.88, 0.6, 0.88, wood, 0, 0.3, 0); box(g, 0.9, 0.05, 0.9, dark, 0, 0.6, 0);
+  if (open) { const lid = box(g, 0.88, 0.22, 0.88, wood, 0, 0.75, -0.34); lid.rotation.x = -1.1; lid.position.set(0, 0.95, -0.52); box(g, 0.78, 0.1, 0.78, glow("#ffd860", 3), 0, 0.58, 0); }
+  else { box(g, 0.88, 0.24, 0.88, mat("#9a6632"), 0, 0.75, 0); box(g, 0.14, 0.2, 0.06, metal, 0, 0.6, 0.46); }
+  return g;
+}
+function banner(s, x, y, z, color, rot = 0, h = 2.2) {
+  const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = rot; s.add(g);
+  box(g, 1.2, 0.08, 0.08, mat("#5b3e22"), 0, h, 0);
+  const cloth = mat(color, { roughness: 1 });
+  box(g, 1, h - 0.2, 0.05, cloth, 0, h / 2, 0.02);
+  box(g, 0.5, 0.5, 0.06, mat("#f5cd3a"), 0, h * 0.62, 0.03);
+  box(g, 1, 0.12, 0.06, mat("#f5cd3a"), 0, 0.35, 0.03);
+  return g;
+}
+function bannerPole(s, x, y, z, color, rot = 0) { box(s, 0.12, 3.4, 0.12, mat("#5b3e22"), x, y + 1.7, z); banner(s, x + 0.55, y + 1.0, z, color, rot); }
+// flat pixel sprite extruded into cubes (our own drawings)
+function sprite(s, px, { x = 0, y = 0, z = 0, p = 0.07, rx = 0, ry = 0, rz = 0, k = 0 } = {}) {
+  const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.set(rx, ry, rz); s.add(g);
+  const mats = {};
+  for (const [i, j, c] of px) {
+    mats[c] ??= k ? new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: k, roughness: 0.6 }) : mat(c, { roughness: 0.55, metalness: 0.2 });
+    box(g, p, p, p, mats[c], (i - 7.5) * p, (7.5 - j) * p, 0);
+  }
+  return g;
+}
+const SWORD = (blade = ["#f2f2f8", "#c8c8d4", "#8a8a98"], hilt = "#6b4423", guard = "#f2c230") => {
+  const px = [];
+  for (let t = 0; t <= 9; t++) { const x = 13 - t, y = 2 + t; px.push([x, y, blade[0]], [x + 1, y, blade[2]], [x, y - 1, blade[1]]); }
+  px.push([13, 1, blade[2]], [14, 1, blade[2]]);
+  for (const [x, y] of [[2, 9], [3, 10], [5, 12], [6, 13], [4, 11]]) px.push([x, y, guard]);
+  for (const [x, y] of [[3, 12], [2, 13]]) px.push([x, y, hilt]);
+  px.push([1, 14, guard], [0, 15, guard]);
+  return px;
+};
+const PICK = (head = ["#e8e8f0", "#b8b8c4", "#7a7a88"]) => {
+  const px = [];
+  for (let t = 0; t <= 9; t++) px.push([2 + t, 13 - t, t % 2 ? "#6b4423" : "#7a5230"]);
+  for (const [x, y, c] of [[5, 2, 2], [6, 1, 1], [7, 1, 0], [8, 1, 0], [9, 1, 0], [10, 2, 0], [11, 3, 0], [12, 4, 0], [13, 5, 0], [14, 6, 1], [14, 7, 1], [14, 8, 2], [6, 2, 2], [12, 5, 1], [11, 4, 1], [13, 6, 2]]) px.push([x, y, head[c]]);
+  return px;
+};
+const GEM = () => { const px = []; const rows = [[6, 9], [5, 10], [4, 11], [4, 11], [5, 10], [6, 9], [7, 8]]; rows.forEach(([a, b], j) => { for (let i = a; i <= b; i++) px.push([i, 4 + j, j < 2 ? "#c8fff8" : (i + j) % 3 ? "#4fe0d0" : "#1f9d8f"]); }); return px; };
+const CLOCK = () => { const px = []; for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) { const d = Math.hypot(i - 7.5, j - 7.5); if (d < 7.2) px.push([i, j, d > 5.8 ? "#d4a017" : "#f6ecd0"]); } for (const [i, j] of [[7, 3], [7, 4], [7, 5], [7, 6], [7, 7], [8, 8], [9, 9], [10, 10]]) px.push([i, j, "#2a2a2a"]); return px; };
+const QUESTION = ["01110", "10001", "00001", "00010", "00100", "00000", "00100"];
+function blockGlyph(s, rows, m, { x = 0, y = 0, z = 0, size = 1 } = {}) {
+  rows.forEach((r, j) => [...r].forEach((ch, i) => { if (ch === "1") box(s, size, size, size, m, x + (i - (r.length - 1) / 2) * size, y + (rows.length - 1 - j) * size, z); }));
+}
+function firework(s, x, y, z, color, r = 2.2, n = 90) {
+  const g = glow(color, 9);
+  const im = new THREE.InstancedMesh(new THREE.BoxGeometry(0.09, 0.09, 0.09), g, n * 2);
+  const m4 = new THREE.Matrix4(); let k = 0;
+  for (let i = 0; i < n; i++) {
+    const u = rnd() * 2 - 1, t = rnd() * Math.PI * 2, s2 = Math.sqrt(1 - u * u);
+    const dx = s2 * Math.cos(t), dy = u, dz = s2 * Math.sin(t);
+    for (const f of [1, 0.82]) { m4.makeTranslation(x + dx * r * f, y + dy * r * f, z + dz * r * f); im.setMatrixAt(k++, m4); }
+  }
+  s.add(im);
+  light(s, color, 30, x, y, z, 22);
+}
+const pose = {
+  stand: {}, wave: { armR: Math.PI * 0.95, armRz: -0.3 }, walk: { armL: 0.55, armR: -0.55, legL: -0.5, legR: 0.5 }, run: { armL: 0.9, armR: -0.9, legL: -0.8, legR: 0.8 },
+  sit: { legL: -1.5, legR: -1.5, y: -0.33, armL: -0.4, armR: -0.4 }, cheer: { armL: Math.PI * 0.9, armR: Math.PI * 0.9, armLz: 0.25, armRz: -0.25 },
+  fight: { armR: -1.5, legL: 0.4, legR: -0.4, armL: 0.35 }, point: { armR: -1.45 }, think: { armR: -1.9, armRz: 0.4, headX: 0.15 },
+};
+const guy = (s, sk, x, y, z, rot, p = "stand", extra = {}) => character(s, { sk: SK[sk], x, z, rot, ...pose[p], ...extra, y: (pose[p].y ?? 0) + y + (extra.dy ?? 0) });
+const holdSword = (blade) => (arm) => { const g = new THREE.Group(); g.position.set(0, -0.6, 0.06); g.rotation.set(-1.25, 0, 0.75); arm.add(g); sprite(g, SWORD(blade), { p: 0.055, rz: 0, x: 0, y: 0.3 }); };
+const holdPick = (arm) => { const g = new THREE.Group(); g.position.set(0, -0.6, 0.06); g.rotation.set(-1.2, 0, 0.75); arm.add(g); sprite(g, PICK(), { p: 0.055, y: 0.3 }); };
+const holdTorch = (arm) => { const g = new THREE.Group(); g.position.set(0, -0.62, 0.1); g.rotation.x = -1.3; arm.add(g); box(g, 0.08, 0.5, 0.08, mat("#6b4a29"), 0, 0.2, 0); box(g, 0.12, 0.12, 0.12, glow("#ffb347", 8), 0, 0.48, 0); const l = new THREE.PointLight("#ffa040", 6, 9, 1.6); l.position.set(0, 0.6, 0); g.add(l); };
+
+/* ================= look: background, lights ================= */
+function gradientBg(top, bottom, mid) {
+  const c = document.createElement("canvas"); c.width = 4; c.height = 512; const x = c.getContext("2d");
+  const g = x.createLinearGradient(0, 0, 0, 512); g.addColorStop(0, top); if (mid) g.addColorStop(0.55, mid); g.addColorStop(1, bottom);
+  x.fillStyle = g; x.fillRect(0, 0, 4, 512);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function look(s, L) {
+  s.background = gradientBg(...L.bg);
+  if (L.fog) s.fog = new THREE.Fog(L.fog[0], L.fog[1], L.fog[2]);
+  s.add(new THREE.HemisphereLight(L.hemi[0], L.hemi[1], L.hemi[2]));
+  const key = new THREE.DirectionalLight(L.key[0], L.key[1]); key.position.set(...L.key[2]);
+  key.castShadow = true; key.shadow.mapSize.set(4096, 4096); key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02;
+  const a = L.area ?? 16; Object.assign(key.shadow.camera, { left: -a, right: a, top: a, bottom: -a, near: 0.5, far: 160 });
+  key.target.position.set(...(L.keyTarget ?? [0, 0, 0])); s.add(key, key.target);
+  if (L.rim) { const rim = new THREE.DirectionalLight(L.rim[0], L.rim[1]); rim.position.set(...L.rim[2]); s.add(rim); }
+}
+
+/* ================= the scenes ================= */
+const SC = {};
+
+// 02 · launch: players run through the new spawn gate into the sunrise
+SC["02"] = {
+  title: ["СЕРВЕР", "ОТКРЫТ"], sub: "UNISONMC.ONLINE · FABRIC 26.2", accent: "#ffd27a",
+  L: { bg: ["#1d2f66", "#ffb36b", "#c97a8a"], fog: ["#f4b07c", 14, 70], hemi: ["#b8cfff", "#6a4a30", 1.1], key: ["#ffd49a", 3.2, [-6, 10, -30]], rim: ["#8fb0ff", 0.6, [8, 6, 12]], area: 22 },
+  cam: [2.2, 1.5, 9.5], look: [0, 2.6, -6], fov: 40, focus: 8, grade: { tint: "#ff9a5a", amt: 0.06, sat: 1.12, con: 1.06, vig: 0.4 },
+  build(s, W) {
+    ground(W, -18, 18, -45, 12, (x, z) => (z < -14 && Math.abs(x) > 6 ? 1 + Math.round(n2(x, z) + 0.6) : 0), { top: (x, z) => (Math.abs(x) <= 1 && z > -40 ? B.path : B.grass) });
+    // gate
+    for (const sx of [-1, 1]) { W.fill(sx * 3, sx * 2, 0, 6, -4, -4, B.bricksStone); W.fill(sx * 4, sx * 4, 0, 1, -4, -4, B.mossyBricks); }
+    W.fill(-3, 3, 6, 7, -4, -4, B.bricksStone); W.fill(-4, 4, 8, 8, -4, -4, B.bricksStone);
+    for (let x = -4; x <= 4; x += 2) W.set(x, 9, -4, B.bricksStone);
+    banner(s, -2.5, 3.2, -3.45, "#1aa89f", 0, 2.6); banner(s, 2.5, 3.2, -3.45, "#1aa89f", 0, 2.6);
+    lantern(s, -1.6, 5.2, -3.5, 4); lantern(s, 1.6, 5.2, -3.5, 4);
+    for (const [x, z, h] of [[-9, -22, 6], [-13, -18, 5], [10, -24, 6], [14, -16, 5], [-6, -34, 7], [7, -36, 6]]) oak(W, x, z < -14 ? 1 : 0, z, h);
+    box(s, 9, 9, 0.5, glow("#ffe2a8", 3), 0, 6, -60);
+    grassBlades(s, -12, 12, -40, 11, 2600, { skip: (x) => Math.abs(x) < 1.6 });
+    guy(s, 0, -0.6, 0, 2.2, Math.PI, "run"); guy(s, 9, 0.8, 0, 0.6, Math.PI + 0.1, "run"); guy(s, 3, -0.4, 0, -1.6, Math.PI - 0.1, "walk"); guy(s, 6, 1.1, 0, -3.0, Math.PI, "run");
+    particles(s, 120, [-4, 4], [0.5, 6], [-8, 2], "#ffe9b0", 0.04, 3);
+  },
+};
+
+// 03 · rules: an open book on a reading desk by candlelight, bookshelves behind
+SC["03"] = {
+  title: ["ПРАВИЛА"], sub: "6 ПУНКТОВ, ЧТОБЫ ВСЕМ БЫЛО НОРМАЛЬНО", accent: "#ffb45a",
+  L: { bg: ["#140c08", "#2a1a10"], fog: ["#1c120a", 6, 22], hemi: ["#7a90c0", "#2a1a10", 0.35], key: ["#8fb0ff", 0.9, [-8, 7, 4]], area: 10 },
+  cam: [2.3, 2.15, 3.2], look: [-0.1, 1.15, -0.1], fov: 34, focus: 3.6, ap: 0.006, grade: { tint: "#ff9a4a", amt: 0.08, sat: 1.1, con: 1.08, vig: 0.5 },
+  build(s, W) {
+    ground(W, -9, 9, -9, 6, 0, { top: B.darkPlank, under: B.darkPlank, depth: 1 });
+    W.fill(-8, 8, 0, 5, -4, -4, (x, y) => (Math.abs(x) % 4 === 0 ? B.spruceLog : y === 0 || y === 5 ? B.sprucePlank : B.bookshelf));
+    W.fill(-8, -8, 0, 5, -3, 4, (x, y, z) => (z % 4 === 0 ? B.spruceLog : B.bookshelf));
+    // desk
+    const top = box(s, 2.6, 0.12, 1.4, B.sprucePlank, 0, 1.0, 0);
+    for (const [x, z] of [[-1.15, -0.55], [1.15, -0.55], [-1.15, 0.55], [1.15, 0.55]]) box(s, 0.14, 0.95, 0.14, B.spruceLog, x, 0.48, z);
+    // open book with lines
+    const pageTex = (() => { const c = document.createElement("canvas"); c.width = 64; c.height = 80; const x = c.getContext("2d"); x.fillStyle = "#f3e6c4"; x.fillRect(0, 0, 64, 80); x.fillStyle = "#5a4630"; for (let i = 0; i < 9; i++) x.fillRect(8, 10 + i * 7, 20 + ((i * 13) % 26), 2); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; return t; })();
+    const page = new THREE.MeshStandardMaterial({ map: pageTex, roughness: 1 });
+    box(s, 1.3, 0.05, 0.9, mat("#6a2a1a"), 0, 1.08, 0.05);
+    box(s, 0.62, 0.04, 0.84, page, -0.32, 1.12, 0.05, 0, 0, 0.08); box(s, 0.62, 0.04, 0.84, page, 0.32, 1.12, 0.05, 0, 0, -0.08);
+    // quill and ink
+    box(s, 0.16, 0.16, 0.16, mat("#141418", { roughness: 0.3 }), 0.95, 1.14, -0.25);
+    box(s, 0.05, 0.55, 0.05, mat("#f2f2f2"), 0.98, 1.4, -0.22, 0.2, 0, -0.25);
+    box(s, 0.12, 0.3, 0.02, mat("#ffffff"), 1.0, 1.52, -0.2, 0.2, 0, -0.25);
+    candle(s, -1.0, 1.06, -0.35, 2.2); candle(s, -0.82, 1.06, -0.48, 0); candle(s, 1.05, 1.06, 0.35, 1.6);
+    lantern(s, -3.5, 3.2, -3.4, 4);
+    guy(s, 4, 0, 0, -1.15, 0, "stand", { headX: 0.45, armL: -0.7, armR: -0.7 });
+    particles(s, 60, [-3, 3], [0.8, 3.5], [-2, 1.5], "#ffd9a0", 0.025, 2);
+  },
+};
+
+// 04 · players: the whole crew on a hilltop against the sunset, low angle
+SC["04"] = {
+  title: ["ИГРОКИ", "СЕРВЕРА"], sub: "ПЕРВЫЕ ДНИ UNISONMC", accent: "#ffb27a",
+  L: { bg: ["#2b1d4f", "#ff8a5c", "#b5507a"], fog: ["#e07a6a", 18, 60], hemi: ["#ffc0a0", "#3a2040", 0.9], key: ["#ffb070", 3.4, [0, 6, -20]], rim: ["#8a9cff", 0.7, [6, 8, 14]], area: 18 },
+  cam: [0.6, 0.9, 10.5], look: [0, 3.6, 0], fov: 40, focus: 10, grade: { tint: "#ff7a5a", amt: 0.06, sat: 1.12, con: 1.08, vig: 0.4 },
+  build(s, W) {
+    const h = (x, z) => Math.max(0, Math.round(3 - Math.hypot(x * 0.45, (z + 1) * 0.7)));
+    ground(W, -20, 20, -30, 12, h);
+    grassBlades(s, -14, 14, -10, 11, 2200, { y: h, hMax: 0.7 });
+    flowers(s, -8, 8, 2, 10, 30, h);
+    const spots = [[-3.2, -0.6], [-1.6, -1.4], [0, -0.8], [1.6, -1.4], [3.2, -0.6], [-2.4, 0.8], [-0.8, 0.4], [0.8, 0.4], [2.4, 0.8], [0, 1.6]];
+    const poses = ["wave", "stand", "cheer", "stand", "wave", "stand", "point", "stand", "cheer", "stand"];
+    spots.forEach(([x, z], i) => guy(s, i, x, h(Math.round(x), Math.round(z)), z, (rnd() - 0.5) * 0.5, poses[i]));
+    box(s, 7, 7, 0.4, glow("#ffd0a0", 2.2), -6, 4, -45);
+  },
+};
+
+// 05 · hidden chest: a cave chamber, a shaft of light on the chest, ores around
+SC["05"] = {
+  title: ["СКРЫТЫЙ", "СУНДУК"], sub: "ЗАГАДКА В ПОСТЕ, КТО ПЕРВЫЙ", accent: "#5ad8c8",
+  L: { bg: ["#03050b", "#0a1424"], fog: ["#08101e", 5, 24], hemi: ["#3a5a8a", "#0a0a14", 0.25], key: ["#cfe4ff", 0.2, [2, 20, 2]], area: 10 },
+  cam: [-2.1, 1.8, 2.7], look: [0.1, 0.7, -1.0], fov: 40, focus: 4.4, ap: 0.004, ig: { cam: [-1.9, 2.2, 3.0], look: [0.1, 1.6, -1.0], fov: 52 }, grade: { tint: "#2a6aa0", amt: 0.08, sat: 1.15, con: 1.12, vig: 0.55 },
+  build(s, W) {
+    const rock = (x, y, z) => { const r = rnd(); return r < 0.05 ? B.diamondOre : r < 0.1 ? B.goldOre : r < 0.16 ? B.ironOre : r < 0.22 ? B.coalOre : y < 2 && r < 0.45 ? B.deepslate : r < 0.6 ? B.cobble : B.stone; };
+    ground(W, -9, 9, -9, 7, 0, { top: (x, z) => (rnd() < 0.3 ? B.gravel : B.stone), under: B.deepslate, deep: B.deepslate });
+    for (let x = -9; x <= 9; x++) for (let z = -9; z <= 7; z++) {
+      const d = Math.hypot(x * 0.8, (z + 1) * 1.0), wall = d > 5.2 + n2(x, z, 2) * 1.2;
+      if (wall) for (let y = 0; y < 7; y++) W.set(x, y, z, rock(x, y, z));
+      else W.set(x, 6 + (Math.abs(x) < 1 && z > -2 && z < 1 ? 3 : 0), z, rock(x, 6, z));
+      if (!wall && d > 3.8 && rnd() < 0.3) W.set(x, 5, z, rock(x, 5, z));
+    }
+    for (let x = -1; x <= 0; x++) for (let z = -2; z <= 0; z++) W.del(x, 6, z);
+    W.set(1, 0, -1, B.mossy); W.set(-1, 0, -1, B.cobble);
+    const ch = chest(s, 0, 0, -1, 0.35, true); light(s, "#ffd860", 10, 0, 1.2, -0.6, 5);
+    for (let i = 0; i < 6; i++) box(s, 0.12, 0.08, 0.12, mat("#f2c230", { metalness: 0.6, roughness: 0.3 }), (rnd() - 0.5) * 1.6, 0.04, -0.4 + rnd() * 0.8);
+    const sp = new THREE.SpotLight("#d8ecff", 700, 24, 0.3, 0.5, 1.2); sp.position.set(-0.4, 11, -1); sp.target = ch; sp.castShadow = true; sp.shadow.mapSize.set(1024, 1024); s.add(sp);
+    particles(s, 120, [-1, 0.8], [0.4, 6], [-1.8, -0.2], "#cfe6ff", 0.02, 2);
+    box(s, 1.6, 9, 1.6, new THREE.MeshBasicMaterial({ color: "#a8d0ff", transparent: true, opacity: 0.07, depthWrite: false }), -0.3, 5, -1, 0, 0.3, 0.08);
+    guy(s, 1, 3.4, 0, -0.6, -1.9, "stand", { item: holdTorch, armR: -1.1 });
+    torch(s, -3.6, 1.2, -3.0, 4);
+  },
+};
+
+// 06 · doomsday: scorched land, meteors, lava cracks, a duel under a red sky
+SC["06"] = {
+  title: ["СУДНЫЙ", "ДЕНЬ"], sub: "ОДНИ СУТКИ PVP И ГРИФ", accent: "#ff6a3a",
+  L: { bg: ["#12020a", "#c7361b", "#5a0a10"], fog: ["#6a1a10", 10, 46], hemi: ["#ff7050", "#1a0505", 0.7], key: ["#ff8050", 2.4, [-8, 12, 6]], rim: ["#ffb060", 1.6, [4, 6, -14]], area: 18 },
+  cam: [4.2, 1.15, 6.6], look: [0, 1.9, -0.5], fov: 36, focus: 7.4, grade: { tint: "#ff3a1a", amt: 0.08, sat: 1.15, con: 1.12, vig: 0.5 },
+  build(s, W) {
+    const crack = (x, z) => Math.abs(Math.sin(x * 0.5) * 3 - z - 2) < 0.6 || Math.abs(x * 0.7 + z - 5) < 0.5;
+    ground(W, -18, 18, -30, 10, (x, z) => Math.round(n2(x, z, 5) * 1.2), { top: (x, z) => (crack(x, z) ? B.lava : rnd() < 0.5 ? B.netherrack : rnd() < 0.5 ? B.dirt : B.cobble) });
+    for (let x = -18; x <= 18; x++) for (let z = -30; z <= 10; z++) if (crack(x, z)) light(s, "#ff6a20", 0.6, x, 0.5, z, 3);
+    // ruined house
+    for (let x = -7; x <= -3; x++) for (let z = -8; z <= -5; z++) for (let y = 0; y <= 3; y++) {
+      if (!(x === -7 || x === -3 || z === -8 || z === -5)) continue;
+      if (y > 1 && x > -6 && z > -8) continue;
+      W.set(x, y, z, y === 0 ? B.cobble : B.plank);
+    }
+    for (let k = 0; k < 10; k++) box(s, 0.4, 0.5, 0.4, glow(["#ff5a10", "#ffb020"][k % 2], 6), -6.5 + rnd() * 3, 0.3 + rnd() * 2.5, -7.5 + rnd() * 2.5);
+    light(s, "#ff7020", 30, -5, 2, -6, 12);
+    for (const [x, y, z] of [[-6, 13, -16], [5, 16, -22], [12, 10, -12]]) {
+      box(s, 1.2, 1.2, 1.2, B.magma, x, y, z, 0.4, 0.3, 0.2);
+      for (let t = 1; t <= 6; t++) box(s, 0.5 - t * 0.06, 0.5 - t * 0.06, 0.5 - t * 0.06, glow("#ff9a30", 6 - t * 0.7), x + t * 0.7, y + t * 0.9, z - t * 0.2);
+      light(s, "#ff6a20", 40, x, y, z, 26);
+    }
+    W.set(4, 0, -2, B.crate); W.set(5, 0, -3, B.crate); W.set(4, 1, -3, B.crate);
+    guy(s, 3, -0.85, 0, 0.1, 0.9, "fight", { item: holdSword() }); guy(s, 7, 0.85, 0, -0.5, -2.3, "fight", { item: holdSword(["#c8fff8", "#4fe0d0", "#1f9d8f"]) });
+    particles(s, 220, [-10, 10], [0.2, 8], [-12, 4], "#ff9a40", 0.05, 6);
+  },
+};
+
+// 07 · events: a night fair with striped tents, string lights and fireworks
+SC["07"] = {
+  title: ["ИВЕНТЫ"], sub: "СКОРО НА СЕРВЕРЕ", accent: "#ff8ae0",
+  L: { bg: ["#0c0828", "#4a2378", "#22104a"], fog: ["#2a1650", 14, 50], hemi: ["#7a6ac8", "#1a1030", 0.6], key: ["#9aa8ff", 0.8, [-10, 14, 8]], area: 18 },
+  cam: [1.2, 2.0, 8.6], look: [0, 2.8, -3], fov: 44, focus: 8.4, grade: { tint: "#c04ad0", amt: 0.06, sat: 1.15, con: 1.06, vig: 0.45 },
+  build(s, W) {
+    ground(W, -18, 18, -30, 12, 0, { top: (x, z) => (Math.abs(z + 1) <= 1 ? B.path : B.grass) });
+    const stripeTex = (a, b) => { const c = document.createElement("canvas"); c.width = 16; c.height = 16; const x = c.getContext("2d"); for (let i = 0; i < 16; i++) { x.fillStyle = Math.floor(i / 4) % 2 ? a : b; x.fillRect(i, 0, 1, 16); } const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace; return t; };
+    const tent = (x, z, a, b, size = 4) => {
+      const m = new THREE.MeshStandardMaterial({ map: stripeTex(a, b), roughness: 1 });
+      for (let k = 0; k < size; k++) box(s, size * 1.1 - k * 1.1, 0.55, size * 1.1 - k * 1.1, m, x, 2.2 + k * 0.55, z);
+      for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) box(s, 0.14, 2.2, 0.14, B.sprucePlank, x + dx * size * 0.5, 1.1, z + dz * size * 0.5);
+      light(s, "#ffcf8a", 14, x, 1.6, z + size * 0.6, 9);
+    };
+    tent(-5.5, -4, "#bb3030", "#f0f0f0"); tent(5.5, -5, "#3054bb", "#f0f0f0", 5); tent(0, -9, "#e8b923", "#f0f0f0", 4);
+    for (let i = 0; i < 18; i++) { const t = i / 17, x = -9 + t * 18, y = 3.6 - Math.sin(t * Math.PI) * 0.8; box(s, 0.14, 0.14, 0.14, glow(["#ffd27a", "#ff7ad9", "#7ad9ff"][i % 3], 8), x, y, -2.5); }
+    for (const x of [-9, 9]) box(s, 0.14, 3.7, 0.14, B.sprucePlank, x, 1.85, -2.5);
+    firework(s, -6, 10, -16, "#ff6ad0"); firework(s, 6, 12.5, -20, "#ffd23a", 2.8); firework(s, 0.5, 14, -26, "#6ad8ff", 2.4);
+    guy(s, 2, -1.6, 0, 1.2, 0.4, "cheer"); guy(s, 9, 1.4, 0, 0.6, -0.4, "wave"); guy(s, 5, 0, 0, -0.8, 0.1, "cheer");
+    grassBlades(s, -16, 16, -25, 11, 1400, { skip: (x, z) => Math.abs(z + 1) < 1.6 });
+  },
+};
+
+// 08 · everything in one place: a floating island with a signpost
+SC["08"] = {
+  title: ["ВСЁ О", "СЕРВЕРЕ"], sub: "ГЛАВНОЕ В ОДНОМ ПОСТЕ", accent: "#9fe0ff",
+  L: { bg: ["#3d8ee0", "#cfeaff", "#86c0f0"], fog: ["#cfeaff", 30, 90], hemi: ["#e0f0ff", "#4a6a3a", 1.4], key: ["#fff1d6", 2.8, [-10, 16, 10]], area: 12 },
+  cam: [12, 5.6, 13.5], look: [0, -0.4, 0], fov: 36, focus: 18, ap: 0.0015, grade: { tint: "#3a8ad0", amt: 0.03, sat: 1.12, con: 1.05, vig: 0.3 },
+  build(s, W) {
+    const R = 5.6;
+    for (let x = -7; x <= 7; x++) for (let z = -7; z <= 7; z++) {
+      const d = Math.hypot(x, z) + n2(x, z, 7) * 0.8;
+      if (d > R) continue;
+      const depth = Math.round((R - d) * 1.4) + 1;
+      for (let y = -depth; y < 0; y++) W.set(x, y, z, y === -1 ? B.grass : y > -4 ? B.dirt : rnd() < 0.12 ? B.ironOre : B.stone);
+    }
+    // waterfall from the edge
+    for (let y = -1; y > -9; y--) W.set(5, y, 2, B.water);
+    W.set(4, -1, 2, B.water); W.set(3, -1, 2, B.water);
+    particles(s, 80, [4.5, 5.5], [-9, -1], [1.5, 2.6], "#e0f4ff", 0.05, 1.5);
+    oak(W, -2, 0, -2, 5, B.birchLog, B.birchLeaf);
+    // little house
+    W.fill(1, 3, 0, 2, -4, -2, (x, y, z) => (x === 2 && z === -2 && y < 2 ? B.plank : B.plank));
+    W.del(2, 0, -2); W.del(2, 1, -2);
+    for (let x = 0; x <= 4; x++) for (let z = -5; z <= -1; z++) W.set(x, 3, z, B.darkPlank);
+    // signpost
+    box(s, 0.22, 3.2, 0.22, B.spruceLog, -0.6, 1.6, 1.4);
+    [["#e84a4a", 2.7, 0.5], ["#f2c230", 2.2, -0.9], ["#3ab0e0", 1.7, 2.1], ["#52a838", 1.2, -2.3]].forEach(([c, y, r]) => {
+      const g = new THREE.Group(); g.position.set(-0.6, y, 1.4); g.rotation.y = r; s.add(g);
+      box(g, 1.3, 0.34, 0.08, B.plank, 0.7, 0, 0); box(g, 0.22, 0.34, 0.09, mat(c), 1.3, 0, 0);
+    });
+    guy(s, 8, 0.8, 0, 2.2, 2.6, "point", { headY: 0.3 });
+    grassBlades(s, -5, 5, -5, 5, 700, { y: (x, z) => (Math.hypot(x, z) < R - 0.6 ? 0 : null), hMax: 0.5 });
+    flowers(s, -4, 4, -1, 4, 14, (x, z) => (Math.hypot(x, z) < R - 0.8 ? 0 : null));
+    for (const [x, y, z] of [[-14, 3, -12], [12, 6, -16], [16, -2, -6]]) for (let i = 0; i < 6; i++) box(s, 2 + rnd() * 2, 0.8, 1.4 + rnd(), mat("#ffffff", { roughness: 1 }), x + rnd() * 4, y, z + rnd() * 3);
+  },
+};
+
+// 09 · help: a little help desk under a glowing question mark
+SC["09"] = {
+  title: ["ПОМОЩЬ"], sub: "ОТВЕТЫ НА ЧАСТЫЕ ВОПРОСЫ", accent: "#7ff5e0",
+  L: { bg: ["#0b2a36", "#3aa39a", "#1a5a62"], fog: ["#2a7f80", 12, 40], hemi: ["#a0f0ff", "#1a2a2a", 0.8], key: ["#fff0d0", 2.2, [8, 12, 10]], area: 14 },
+  cam: [5.4, 2.3, 7.6], look: [0, 3.7, -0.8], fov: 42, focus: 9, grade: { tint: "#20b0a0", amt: 0.05, sat: 1.1, con: 1.06, vig: 0.4 },
+  build(s, W) {
+    ground(W, -16, 16, -24, 10, 0, { top: (x, z) => ((x + z) % 2 ? B.quartz : B.bricksStone), under: B.stone });
+    // booth
+    W.fill(-2, 2, 0, 0, -1, -1, B.sprucePlank); W.fill(-2, 2, 1, 1, -1, -1, B.sprucePlank);
+    for (const x of [-2, 2]) W.fill(x, x, 0, 3, -2, -2, B.spruceLog);
+    const awn = new THREE.MeshStandardMaterial({ map: (() => { const c = document.createElement("canvas"); c.width = 16; c.height = 4; const x = c.getContext("2d"); for (let i = 0; i < 16; i++) { x.fillStyle = Math.floor(i / 2) % 2 ? "#1aa89f" : "#f0f0f0"; x.fillRect(i, 0, 1, 4); } const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace; return t; })(), roughness: 1 });
+    box(s, 5.6, 0.25, 2.2, awn, 0, 4.1, -1.3, 0.18);
+    lantern(s, -1.6, 2.1, -0.8, 4); lantern(s, 1.6, 2.1, -0.8, 4);
+    blockGlyph(s, QUESTION, std(tx(T2.goldBlock(), 0), { emissive: "#f5cd3a", emissiveIntensity: 0.5, metalness: 0.5, roughness: 0.35 }), { x: 0, y: 4.6, z: -1.6, size: 0.38 });
+    light(s, "#ffd860", 18, 0, 6.5, -0.5, 10);
+    guy(s, 9, 0, 0, -1.8, 0, "wave"); guy(s, 2, 1.4, 0, 1.4, -2.6, "think");
+    for (let i = 0; i < 4; i++) box(s, 0.5, 0.06, 0.38, mat(["#f3e6c4", "#e8dcc0"][i % 2]), -1 + i * 0.6, 1.53, -0.9, 0, rnd() - 0.5, 0);
+  },
+};
+
+// 10 · new year: presents in the snow, a decorated spruce and a warm cottage
+SC["10"] = {
+  title: ["НОВЫЙ", "ГОД"], sub: "31 ДЕКАБРЯ И 1 ЯНВАРЯ", accent: "#ffd27a",
+  L: { bg: ["#081430", "#2c4a8a", "#16285a"], fog: ["#1c2e5a", 10, 40], hemi: ["#8aa8ff", "#1a2040", 0.6], key: ["#a9c4ff", 1.0, [-10, 14, 6]], area: 14 },
+  cam: [2.0, 1.3, 7.6], look: [0, 3.6, -2.4], fov: 46, focus: 5.6, ap: 0.004, grade: { tint: "#3a6ad0", amt: 0.05, sat: 1.1, con: 1.06, vig: 0.45 },
+  build(s, W) {
+    ground(W, -16, 16, -24, 10, (x, z) => (z < -10 ? 1 : 0), { top: B.snowGrass });
+    spruce(W, 0, 0, -3, 9, true);
+    const cols = ["#ff4040", "#ffd23a", "#40a0ff", "#ff7af0", "#7dff6a"];
+    for (let k = 0; k < 40; k++) { const y = 2 + rnd() * 6, r = Math.max(0.6, (9 - y) / 2.6), a = rnd() * Math.PI * 2; box(s, 0.2, 0.2, 0.2, glow(cols[k % 5], 6), Math.cos(a) * r, y, -3 + Math.sin(a) * r); }
+    box(s, 0.5, 0.5, 0.5, glow("#ffe14a", 9), 0, 10.4, -3); light(s, "#ffd9a0", 22, 0, 4, 0, 12); light(s, "#ff9a60", 12, -2.5, 6, -1.5, 8); light(s, "#9ab8ff", 10, 2.5, 7, -1.5, 8);
+    // cottage
+    W.fill(-9, -5, 0, 3, -7, -4, B.sprucePlank); W.set(-7, 1, -4, B.lampOn); W.set(-6, 1, -4, B.lampOn);
+    for (let x = -10; x <= -4; x++) for (let z = -8; z <= -3; z++) W.set(x, 4, z, B.snow);
+    light(s, "#ffb060", 10, -6.5, 1.5, -3, 8);
+    // presents
+    const present = (x, z, w, h, c, rib = "#ffd23a", r = 0) => { const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = r; s.add(g); box(g, w, h, w, WOOL[c], 0, h / 2, 0); box(g, w + 0.02, h + 0.02, 0.1, mat(rib), 0, h / 2, 0); box(g, 0.1, h + 0.02, w + 0.02, mat(rib), 0, h / 2, 0); box(g, 0.3, 0.14, 0.3, mat(rib), 0, h + 0.07, 0, 0, 0.785); };
+    present(0.6, 2.2, 0.8, 0.6, "red", "#ffd23a", 0.3); present(-0.4, 2.6, 0.6, 0.5, "blue", "#f0f0f0", -0.4); present(1.3, 1.5, 0.7, 0.8, "gold", "#bb3030", 0.1); present(-1.1, 1.2, 0.9, 0.7, "green", "#f0f0f0", 0.6);
+    guy(s, 5, -2.4, 0, -0.6, 0.6, "cheer"); guy(s, 9, 2.4, 0, -0.4, -0.6, "wave"); guy(s, 0, 0.9, 0, -1.2, 0.1, "stand");
+    particles(s, 400, [-10, 10], [0.2, 10], [-12, 6], "#ffffff", 0.06, 0.8);
+  },
+};
+
+// 11 · how it works: a floating cut-away chunk with all layers visible
+SC["11"] = {
+  title: ["КАК УСТРОЕН", "СЕРВЕР"], sub: "ГИЛЬДИИ, ЧАТЫ, СКИНЫ, ЗАЩИТА", accent: "#a8c4ff",
+  L: { bg: ["#141a30", "#3a4f7a", "#24304e"], hemi: ["#c0d4ff", "#2a2030", 0.9], key: ["#fff1d6", 2.6, [-10, 18, 12]], rim: ["#7aa0ff", 0.8, [10, 4, -10]], area: 14 },
+  cam: [21, 12.5, 21], look: [-4.2, -3.2, 4.2], fov: 42, focus: 31, ig: { cam: [24, 14, 24], look: [0, 0.5, 0], fov: 50 }, ap: 0.0012, grade: { tint: "#4a6ad0", amt: 0.04, sat: 1.12, con: 1.08, vig: 0.4 },
+  build(s, W) {
+    for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) for (let y = -12; y < 0; y++) {
+      let m = y === -1 ? B.grass : y > -4 ? B.dirt : y > -9 ? B.stone : B.deepslate;
+      const r = rnd();
+      if (y <= -4 && r < 0.06) m = y < -8 ? B.diamondOre : B.ironOre; else if (y <= -4 && r < 0.1) m = B.coalOre; else if (y < -6 && r < 0.12) m = B.goldOre;
+      if (Math.hypot(x - 1, (y + 7) * 1.4, z + 1) < 2.2) continue; // cave
+      if (y === -11 && x < 0 && z > 0) m = B.lava;
+      W.set(x, y, z, m);
+    }
+    light(s, "#ff7020", 12, -2, -10, 2, 6); light(s, "#9ad0ff", 4, 1, -7, -1, 5);
+    W.fill(-3, -1, 0, 2, -3, -2, B.plank); for (let x = -4; x <= 0; x++) for (let z = -4; z <= -1; z++) W.set(x, 3, z, B.darkPlank);
+    oak(W, 2, 0, 2, 4);
+    bannerPole(s, 3, 0, -3, "#2648a6");
+    guy(s, 0, 0.5, 0, 0.5, 0.6, "wave"); guy(s, 4, -1.6, 0, 1.6, 0.4, "stand");
+    grassBlades(s, -4.4, 4.4, -4.4, 4.4, 300, { hMax: 0.45 });
+  },
+};
+
+// 12 · anti-grief: broken blocks fly back into the house (rollback)
+SC["12"] = {
+  title: ["ЕСЛИ", "ЗАГРИФЕРИЛИ"], sub: "ВСЁ ВЕРНЁМ ОБРАТНО", accent: "#62e6ff",
+  L: { bg: ["#081a2c", "#1f5a7a", "#123850"], fog: ["#163e58", 12, 40], hemi: ["#9ad8ff", "#102030", 0.8], key: ["#fff0d8", 2.0, [-8, 12, 10]], area: 14 },
+  cam: [6.4, 2.3, 7.2], look: [-0.4, 2.0, -0.6], fov: 38, focus: 9, grade: { tint: "#20a0d0", amt: 0.05, sat: 1.12, con: 1.08, vig: 0.45 },
+  build(s, W) {
+    ground(W, -16, 16, -24, 10, 0);
+    const hole = (x, y, z) => x >= 0 && y >= 1 && z >= -1 && y <= 3;
+    for (let x = -3; x <= 2; x++) for (let z = -4; z <= 0; z++) for (let y = 0; y <= 3; y++) {
+      const wall = x === -3 || x === 2 || z === -4 || z === 0;
+      if (!wall || hole(x, y, z)) continue;
+      W.set(x, y, z, y === 0 ? B.cobble : (x === -3 || x === 2) && (z === -4 || z === 0) ? B.log : B.plank);
+    }
+    for (let x = -4; x <= 3; x++) for (let z = -5; z <= 1; z++) if (!(x >= 0 && z >= -1)) W.set(x, 4, z, B.darkPlank);
+    // flying blocks returning to their places
+    const ret = [[0, 1, 0], [1, 1, 0], [2, 2, 0], [0, 2, 0], [1, 3, 0], [2, 1, -1], [2, 3, -1], [1, 2, 0]];
+    ret.forEach(([x, y, z], i) => {
+      const t = 0.25 + i * 0.09, fx = x + 1.5 + i * 0.45, fy = y + 0.6 + Math.sin(i) * 0.6, fz = z + 1.8 + (i % 3) * 0.5;
+      const px = x + (fx - x) * t * 2, py = y + 0.5 + (fy - y) * t * 2, pz = z + (fz - z) * t * 2;
+      box(s, 0.92, 0.92, 0.92, y === 0 ? B.cobble : B.plank, px, py, pz, i * 0.4, i * 0.6, i * 0.3);
+      box(s, 0.98, 0.98, 0.98, new THREE.MeshBasicMaterial({ color: "#62e6ff", wireframe: true }), px, py, pz, i * 0.4, i * 0.6, i * 0.3);
+      for (let k = 1; k <= 5; k++) box(s, 0.08, 0.08, 0.08, glow("#62e6ff", 5), px + (fx - px) * k * 0.2, py + (fy - py) * k * 0.2, pz + (fz - pz) * k * 0.2);
+    });
+    light(s, "#62e6ff", 16, 2, 2.5, 2, 9);
+    guy(s, 3, 3.6, 0, 1.8, -1.0, "point", { headY: 0.2 });
+    grassBlades(s, -12, 12, -18, 9, 1500, { skip: (x, z) => x > -4 && x < 3.5 && z > -5 && z < 1.5 });
+  },
+};
+
+// 13 · countdown: the spawn gate being built, four stages, same camera
+const gateStage = (stage) => ({
+  title: [["ЧЕРЕЗ 2", "НЕДЕЛИ"], ["ЧЕРЕЗ", "НЕДЕЛЮ"], ["ЧЕРЕЗ", "3 ДНЯ"], ["ЗАВТРА"]][stage], sub: "23 ДЕКАБРЯ · 18:00", accent: "#c8a8ff",
+  L: { bg: ["#140f34", "#7a5aa8", "#3a2a6a"], fog: ["#3a2a6a", 14, 50], hemi: ["#b0a0ff", "#2a1a30", 0.75], key: ["#ffc890", 1.8, [10, 8, 8]], rim: ["#a080ff", 0.8, [-8, 6, -10]], area: 16 },
+  cam: [5.6, 2.6, 10.2], look: [0, 3.8, -3], fov: 42, focus: 11, grade: { tint: "#7a4ad0", amt: 0.06, sat: 1.1, con: 1.06, vig: 0.45 },
+  build(s, W) {
+    ground(W, -16, 16, -28, 10, 0, { top: (x, z) => (Math.hypot(x, z + 3) < 5.5 ? B.bricksStone : B.grass) });
+    const H = [1, 4, 7, 7][stage];
+    for (const sx of [-1, 1]) W.fill(sx * 3, sx * 2, 0, Math.min(H, 6) - 1, -4, -4, B.bricksStone);
+    if (H >= 7) { W.fill(-3, 3, 6, 7, -4, -4, B.bricksStone); W.fill(-4, 4, 8, 8, -4, -4, B.bricksStone); }
+    if (stage === 3) { banner(s, -2.5, 3.2, -3.45, "#7a30bb", 0, 2.6); banner(s, 2.5, 3.2, -3.45, "#7a30bb", 0, 2.6); lantern(s, -1.6, 5.2, -3.5, 5); lantern(s, 1.6, 5.2, -3.5, 5); firework(s, -5, 13, -18, "#c8a8ff"); firework(s, 6, 15, -22, "#ffd27a", 2.6); }
+    if (stage < 3) { // scaffolding
+      const sc = mat("#c9a24a");
+      for (const x of [-4.6, -1.4, 1.4, 4.6]) box(s, 0.12, H + 2, 0.12, sc, x, (H + 2) / 2, -2.8);
+      for (let y = 1.5; y < H + 2; y += 1.5) box(s, 9.4, 0.1, 0.1, sc, 0, y, -2.8);
+      for (let k = 0; k < 4 - stage; k++) W.set(-6 + k, 0, -1, B.bricksStone);
+      for (let k = 0; k < 3 - stage; k++) chest(s, 5 + k * 0.2, k * 0.8, 0 - k * 0.3, 0.3);
+    }
+    torch(s, -5, 0, 0, 4); torch(s, 5, 0, 0, 4);
+    const crew = [[0, -2, 1, 0.4, stage === 3 ? "wave" : "stand"], [4, 2, 1.4, -0.5, stage === 3 ? "cheer" : "point"], [9, 0, 2.4, 0, stage === 3 ? "cheer" : "stand"]].slice(0, stage + 1);
+    crew.forEach(([sk, x, z, r, p]) => guy(s, sk, x, 0, z, r + Math.PI * (stage === 3 ? 1 : 0), p, stage < 3 && sk === 0 ? { item: holdPick, armR: -1.0 } : {}));
+    grassBlades(s, -14, 14, -22, 9, 1500, { skip: (x, z) => Math.hypot(x, z + 3) < 6 });
+  },
+});
+SC["13a"] = gateStage(0); SC["13b"] = gateStage(1); SC["13c"] = gateStage(2); SC["13d"] = gateStage(3);
+
+// 14 · maintenance: a construction site lit by work lamps
+SC["14"] = {
+  title: ["ТЕХНИЧЕСКИЕ", "РАБОТЫ"], sub: "СКОРО ВЕРНЁМСЯ", accent: "#ffd23a",
+  L: { bg: ["#0c0c0e", "#3a3020", "#1c1810"], fog: ["#2a2418", 10, 36], hemi: ["#8a8070", "#141010", 0.45], key: ["#ffe0a0", 1.2, [8, 12, 6]], area: 14 },
+  cam: [5.2, 1.7, 6.2], look: [0, 2.0, -0.6], fov: 38, focus: 7.6, grade: { tint: "#d0a020", amt: 0.06, sat: 1.08, con: 1.1, vig: 0.5 },
+  build(s, W) {
+    ground(W, -16, 16, -24, 10, 0, { top: (x, z) => (rnd() < 0.3 ? B.gravel : B.dirt) });
+    for (let x = -4; x <= 4; x++) W.set(x, 0, 2, x % 2 ? B.caution : B.caution);
+    W.fill(-2, 2, 0, 3, -3, -1, (x, y) => (y < 2 ? B.cobble : B.bricksStone)); for (let x = 0; x <= 2; x++) for (let y = 2; y <= 3; y++) W.del(x, y, -1);
+    const sc = mat("#c9a24a");
+    for (const x of [-2.6, 0, 2.6]) for (const z of [-3.6, -0.4]) box(s, 0.12, 6, 0.12, sc, x, 3, z);
+    for (let y = 1.6; y <= 5; y += 1.7) { box(s, 5.4, 0.12, 0.12, sc, 0, y, -0.4); box(s, 5.4, 0.12, 0.12, sc, 0, y, -3.6); box(s, 2.4, 0.08, 3.3, B.sprucePlank, 1.3, y, -2); }
+    for (const [x, z] of [[-4.5, 0.5], [4.5, -0.5]]) { box(s, 0.12, 3, 0.12, mat("#2a2a2a"), x, 1.5, z); W.set(Math.round(x), 3, Math.round(z), B.lampOn); const sp = new THREE.SpotLight("#ffe6b0", 60, 18, 0.7, 0.5, 1.5); sp.position.set(x, 3.4, z); sp.target.position.set(0, 1, -1.5); sp.castShadow = true; s.add(sp, sp.target); }
+    guy(s, 3, -0.8, 1.7, -1.2, Math.PI * 0.95, "stand", { item: holdPick, armR: -1.6, dy: 0 });
+    guy(s, 7, 2.2, 0, 0.6, -0.6, "think");
+    particles(s, 60, [-0.3, 0.6], [2, 3.2], [-1.3, -0.7], "#ffd060", 0.04, 8);
+  },
+};
+
+// 15 · team: three admins on a castle balcony, low hero angle
+SC["15"] = {
+  title: ["КОМАНДА"], sub: "y4rdw0rk3r · d0minium · sunnibunnee", accent: "#ffd23a", subCase: true,
+  L: { bg: ["#12204a", "#6a90d8", "#2a4a90"], fog: ["#3a5aa0", 20, 60], hemi: ["#c0d4ff", "#2a2a40", 1.0], key: ["#ffe2b0", 2.6, [6, 10, 12]], rim: ["#8ab0ff", 0.8, [-6, 6, -10]], area: 16 },
+  cam: [0.4, 3.4, 4.6], look: [0, 5.5, -2], fov: 46, focus: 6.8, grade: { tint: "#3a6ad0", amt: 0.05, sat: 1.1, con: 1.08, vig: 0.4 },
+  build(s, W) {
+    ground(W, -14, 14, -14, 10, 0, { top: B.grass });
+    W.fill(-7, 7, 0, 3, -1, -1, B.bricksStone); W.fill(-7, 7, 0, 8, -4, -4, (x, y) => (y > 6 && x % 2 ? B.mossyBricks : B.bricksStone));
+    W.fill(-7, 7, 3, 3, -3, -2, B.bricksStone); for (let x = -7; x <= 7; x += 2) W.set(x, 4, -1, B.bricksStone);
+    W.fill(-1, 1, 4, 6, -4, -4, B.darkPlank); W.del(0, 4, -4); W.del(0, 5, -4);
+    banner(s, -4, 4.6, -3.45, "#2648a6", 0, 3.2); banner(s, 4, 4.6, -3.45, "#2648a6", 0, 3.2);
+    torch(s, -2.2, 5.6, -3.4, 3); torch(s, 2.2, 5.6, -3.4, 3);
+    guy(s, 3, -1.3, 4, -1.9, 0.2, "stand"); guy(s, 4, 0, 4, -2.1, 0, "wave"); guy(s, 9, 1.3, 4, -1.9, -0.2, "stand", { armL: -0.3, armR: -0.3 });
+    grassBlades(s, -10, 10, 0, 9, 1200);
+  },
+};
+
+// 16 · top players: a stepped pile of diamond and gold, the winner on top
+SC["16"] = {
+  title: ["ТОП", "ИГРОКОВ"], sub: "ПО ИТОГАМ МЕСЯЦА", accent: "#5af0e0",
+  L: { bg: ["#041a2a", "#16908c", "#0a4a5a"], hemi: ["#a0fff0", "#0a1a20", 0.7], key: ["#fff4d8", 2.6, [-6, 12, 10]], rim: ["#5af0e0", 1.2, [6, 6, -10]], area: 12 },
+  cam: [0.5, 1.6, 9.4], look: [0, 3.2, 0], fov: 40, focus: 9.4, grade: { tint: "#10b0a0", amt: 0.05, sat: 1.15, con: 1.08, vig: 0.45 },
+  build(s, W) {
+    for (let y = 0; y < 4; y++) { const r = 3 - y; for (let x = -r; x <= r; x++) for (let z = -r; z <= r; z++) W.set(x, y - 1, z, (x + z + y) % 3 === 0 ? B.gold : B.diamond); }
+    for (let x = -10; x <= 10; x++) for (let z = -8; z <= 8; z++) if (Math.abs(x) > 3 || Math.abs(z) > 3) W.set(x, -1, z, B.quartz);
+    guy(s, 2, 0, 3, 0, 0, "cheer"); guy(s, 9, -2.4, 1, 1.4, 0.3, "wave"); guy(s, 0, 2.4, 1, 1.4, -0.3, "stand");
+    sprite(s, GEM(), { x: -3.6, y: 5.2, z: -1, p: 0.14, ry: 0.4, k: 0.6 });
+    sprite(s, CLOCK(), { x: 3.8, y: 5.6, z: -1.4, p: 0.12, ry: -0.4, k: 0.3 });
+    for (let i = 0; i < 16; i++) sprite(s, GEM(), { x: (rnd() - 0.5) * 9, y: 0.05, z: 1 + rnd() * 3, p: 0.035, rx: -Math.PI / 2, rz: rnd() * 3, k: 0.4 });
+    particles(s, 90, [-6, 6], [1, 7], [-3, 3], "#c8fff8", 0.05, 4);
+  },
+};
+
+// 17 · poll: three glowing doorways, a player choosing
+SC["17"] = {
+  title: ["ОПРОС"], sub: "ВЫБИРАЕМ СЛЕДУЮЩИЙ ИВЕНТ", accent: "#ffd23a",
+  L: { bg: ["#0a0a12", "#24243a"], fog: ["#16162a", 8, 30], hemi: ["#8a8ab0", "#101018", 0.35], key: ["#ffffff", 0.5, [4, 10, 10]], area: 12 },
+  cam: [0.6, 1.7, 7.4], look: [0, 1.9, -3], fov: 40, focus: 7.4, grade: { tint: "#6a5ad0", amt: 0.04, sat: 1.15, con: 1.1, vig: 0.5 },
+  build(s, W) {
+    ground(W, -12, 12, -12, 10, 0, { top: (x, z) => ((x + z) % 2 ? B.bricksStone : B.stone), under: B.stone });
+    W.fill(-8, 8, 0, 6, -3, -3, B.bricksStone);
+    [[-4.5, "#ff4a4a"], [0, "#ffd23a"], [4.5, "#3ad8ff"]].forEach(([x, c]) => {
+      for (let dx = -1; dx <= 0; dx++) for (let y = 0; y <= 2; y++) W.del(Math.round(x) + dx, y, -3);
+      box(s, 2, 3, 0.1, glow(c, 2.6), Math.round(x) - 0.5, 1.5, -3.1);
+      light(s, c, 22, Math.round(x) - 0.5, 1.6, -1.6, 9);
+      W.set(Math.round(x) - 2, 3, -3, B.gold); W.set(Math.round(x) + 1, 3, -3, B.gold);
+    });
+    guy(s, 6, -0.4, 0, 1.6, Math.PI + 0.15, "think");
+  },
+};
+
+// 18 · end of season: friends on a cliff watching the sunset over the world
+SC["18"] = {
+  title: ["КОНЕЦ", "СЕЗОНА"], sub: "СПАСИБО, ЧТО БЫЛИ С НАМИ", accent: "#ffc58a",
+  L: { bg: ["#3a2a6a", "#ffb36b", "#d46a6a"], fog: ["#f0a070", 12, 80], hemi: ["#ffd0b0", "#3a2a40", 0.9], key: ["#ffb070", 2.8, [0, 5, -40]], rim: ["#9aa8ff", 0.5, [6, 8, 10]], area: 30 },
+  cam: [2.4, 2.6, 6.8], look: [0, -1.6, -14], fov: 46, focus: 6.6, ap: 0.003, grade: { tint: "#ff8a5a", amt: 0.06, sat: 1.12, con: 1.06, vig: 0.45 },
+  build(s, W) {
+    ground(W, -8, 8, 0, 7, 0);
+    for (let x = -8; x <= 8; x++) for (let y = -14; y < 0; y++) W.set(x, y, 0, rnd() < 0.2 ? B.mossy : B.stone);
+    ground(W, -40, 40, -60, -2, (x, z) => -12 + Math.round(n2(x, z, 9) * 3 + (z < -40 ? 4 : 0)), { depth: 2 });
+    for (let i = 0; i < 26; i++) { const x = Math.round((rnd() - 0.5) * 70), z = Math.round(-6 - rnd() * 50); oak(W, x, -12 + Math.round(n2(x, z, 9) * 3 + (z < -40 ? 4 : 0)), z, 4 + Math.floor(rnd() * 3)); }
+    W.fill(-3, 3, -12, -6, -30, -30, B.bricksStone); for (let x = -2; x <= 2; x++) for (let y = -12; y <= -8; y++) W.del(x, y, -30);
+    for (const x of [-2, 2]) light(s, "#ffb060", 20, x, -9, -29, 12);
+    box(s, 8, 8, 0.4, glow("#ffd8a0", 2.6), 6, -4, -70);
+    guy(s, 0, -1.1, 0, 0.3, Math.PI, "sit"); guy(s, 5, 0, 0, 0.3, Math.PI + 0.1, "sit", { headY: 0.3 }); guy(s, 9, 1.1, 0, 0.3, Math.PI - 0.1, "sit");
+    grassBlades(s, -8, 8, 0.6, 7, 500, { hMax: 0.5 });
+  },
+};
+
+// 19 · gladiators: two fighters clash in a sand arena, crowd blurred behind
+SC["19"] = {
+  title: ["ГЛАДИАТОРСКИЕ", "БОИ"], sub: "17 ЯНВАРЯ · 18:00", accent: "#ffb35a",
+  L: { bg: ["#3a1a08", "#e09a4a", "#9a4a1a"], fog: ["#b8703a", 12, 46], hemi: ["#ffd0a0", "#3a1a08", 0.9], key: ["#ffd8a0", 2.8, [-6, 10, 6]], rim: ["#ffa050", 1.4, [8, 5, -10]], area: 16 },
+  cam: [2.6, 0.85, 4.2], look: [0, 1.6, 0], fov: 38, focus: 4.6, ap: 0.004, grade: { tint: "#ff8a30", amt: 0.06, sat: 1.12, con: 1.1, vig: 0.45 },
+  build(s, W) {
+    ground(W, -20, 20, -20, 12, 0, { top: B.sand, under: B.sandstone });
+    for (let a = 0; a < 140; a++) {
+      const t = (a / 140) * Math.PI * 2, r = 9;
+      for (let ring = 0; ring < 4; ring++) { const x = Math.round(Math.cos(t) * (r + ring)), z = Math.round(Math.sin(t) * (r + ring) - 2); for (let y = 0; y < 2 + ring; y++) W.set(x, y, z, B.sandstone); }
+    }
+    for (let i = 0; i < 14; i++) { const t = Math.PI * (1.15 + i * 0.05), x = Math.cos(t) * 11, z = Math.sin(t) * 11 - 2; guy(s, i % 10, x, 3, z, -t - Math.PI / 2, i % 3 ? "cheer" : "stand"); }
+    for (const t of [1.2, 1.5, 1.8]) bannerPole(s, Math.cos(Math.PI * t) * 9, 2, Math.sin(Math.PI * t) * 9 - 2, "#bb3030");
+    guy(s, 3, -0.75, 0, 0, Math.PI / 2 - 0.2, "fight", { item: holdSword() }); guy(s, 7, 0.75, 0, -0.1, -Math.PI / 2 - 0.1, "fight", { item: holdSword() });
+    particles(s, 40, [-0.3, 0.3], [1.3, 2.0], [0.2, 0.7], "#fff0b0", 0.04, 10); light(s, "#ffe0a0", 6, 0, 1.6, 0.5, 4);
+    particles(s, 120, [-8, 8], [0.2, 5], [-8, 4], "#f0c890", 0.04, 1.5);
+  },
+};
+
+// 20 · poll results: a bar chart of wool columns, the winner on top
+SC["20"] = {
+  title: ["ИТОГИ", "ОПРОСА"], sub: "ЧТО БУДЕТ ДАЛЬШЕ", accent: "#c6ff8a",
+  L: { bg: ["#0f3a2a", "#62c88a", "#1f6a4a"], fog: ["#3a9a6a", 18, 50], hemi: ["#e0ffe0", "#1a3020", 1.0], key: ["#fff1d6", 2.6, [-8, 14, 10]], area: 14 },
+  cam: [2.4, 2.8, 13], look: [0, 4.6, 0], fov: 42, focus: 13, grade: { tint: "#30c070", amt: 0.04, sat: 1.12, con: 1.06, vig: 0.4 },
+  build(s, W) {
+    ground(W, -18, 18, -20, 12, 0);
+    [[-4.5, 3, WOOL.red], [-1.5, 7, WOOL.gold], [1.5, 2, WOOL.teal], [4.5, 4, WOOL.purple]].forEach(([x, h, m]) => W.fill(Math.round(x - 0.5), Math.round(x + 0.5), 0, h - 1, -1, 0, m));
+    guy(s, 2, -1.5, 7, -0.5, 0.15, "cheer");
+    guy(s, 9, 3.4, 0, 2.6, -0.4, "point"); guy(s, 5, -5.4, 0, 2.2, 0.4, "wave");
+    confetti(s, 360, [[-8, 8], [1, 11], [-4, 3]], ["#ff4a4a", "#ffd23a", "#3ad8ff", "#b46aff", "#ffffff"]);
+    grassBlades(s, -16, 16, -16, 11, 2000);
+  },
+};
+
+// 21 · guilds: three guild towers on islands in a lake
+SC["21"] = {
+  title: ["ГИЛЬДИИ"], sub: "КТО ДЕРЖИТ СЕРВЕР", accent: "#ffd23a",
+  L: { bg: ["#0b2340", "#5a9ad8", "#24508a"], fog: ["#4a80c0", 24, 70], hemi: ["#d0e4ff", "#20304a", 1.0], key: ["#fff1d6", 2.6, [-10, 18, 8]], area: 22 },
+  cam: [19, 15, 23], look: [0, 0, -2.5], fov: 38, focus: 32, ap: 0.0012, grade: { tint: "#3a7ad0", amt: 0.04, sat: 1.12, con: 1.06, vig: 0.4 },
+  build(s, W) {
+    for (let x = -22; x <= 22; x++) for (let z = -26; z <= 14; z++) W.set(x, -1, z, B.water);
+    const islands = [[-8, -6, B.cobble, "#bb3030"], [6, -9, B.bricks, "#2648a6"], [0, 4, B.sandstone, "#e8b923"]];
+    islands.forEach(([cx, cz, wall, col], i) => {
+      for (let x = -5; x <= 5; x++) for (let z = -5; z <= 5; z++) { const d = Math.hypot(x, z) + n2(x, z, i) * 0.7; if (d < 4.6) { W.set(cx + x, 0, cz + z, d > 3.8 ? B.sand : B.grass); W.set(cx + x, -1, cz + z, B.dirt); } }
+      W.fill(cx - 1, cx + 1, 1, 6, cz - 1, cz + 1, wall); for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) W.set(cx + dx, 7, cz + dz, wall);
+      bannerPole(s, cx, 7, cz, col);
+      guy(s, (i * 3) % 10, cx + 2.4, 1, cz + 2, 0.5, i === 1 ? "wave" : "stand"); guy(s, (i * 3 + 1) % 10, cx - 2.6, 1, cz + 1.6, -0.3, "stand");
+      oak(W, cx + 3, 1, cz - 2, 4);
+    });
+    for (let i = 0; i < 3; i++) box(s, 1.6, 0.3, 0.7, B.darkPlank, -2 + i * 4, -0.05, -1 + i * 2, 0, i);
+  },
+};
+
+// 22 · first week in numbers: a minecart full of ore rolling out of a mine
+SC["22"] = {
+  title: ["ПЕРВАЯ", "НЕДЕЛЯ"], sub: "UNISONMC В ЦИФРАХ", accent: "#ffd08a",
+  L: { bg: ["#2a3a5a", "#f0c08a", "#9a7a8a"], fog: ["#d0a080", 14, 50], hemi: ["#ffe0c0", "#2a2020", 0.9], key: ["#ffe0b0", 2.6, [10, 10, 8]], area: 14 },
+  cam: [4.3, 1.4, 5.9], look: [0, 1.0, -1.2], fov: 38, focus: 6.4, ap: 0.004, grade: { tint: "#e09050", amt: 0.05, sat: 1.12, con: 1.08, vig: 0.45 },
+  build(s, W) {
+    const h = (x, z) => (z < -2 ? Math.min(7, Math.round((-2 - z) * 1.6 + n2(x, z, 4))) : 0);
+    ground(W, -16, 16, -24, 10, h, { depth: 10 });
+    for (let y = 0; y <= 3; y++) for (let z = -8; z <= -2; z++) for (let x = -1; x <= 1; x++) W.del(x, y, z);
+    for (let z = -2; z >= -8; z -= 2) { W.set(-2, 0, z, B.spruceLog); W.set(-2, 1, z, B.spruceLog); W.set(-2, 2, z, B.spruceLog); W.set(2, 0, z, B.spruceLog); W.set(2, 1, z, B.spruceLog); W.set(2, 2, z, B.spruceLog); for (let x = -2; x <= 2; x++) W.set(x, 3, z, B.sprucePlank); }
+    for (let z = -9; z <= 6; z++) for (let x = -2; x <= 2; x++) if (z < -2) W.set(x, -1, z, B.gravel);
+    for (let z = -9; z <= 6; z += 0.5) box(s, 1, 0.06, 0.18, B.sprucePlank, 0, 0.03, z);
+    for (const x of [-0.35, 0.35]) box(s, 0.06, 0.08, 15.5, mat("#8a8a90", { metalness: 0.7, roughness: 0.4 }), x, 0.1, -1.6);
+    const cart = new THREE.Group(); cart.position.set(0, 0.18, 0.6); cart.rotation.y = 0.05; s.add(cart);
+    const iron = mat("#6a6a72", { metalness: 0.7, roughness: 0.45 });
+    box(cart, 1.0, 0.08, 1.3, iron, 0, 0.12, 0); for (const [w, d, x, z] of [[1.0, 0.08, 0, 0.62], [1.0, 0.08, 0, -0.62], [0.08, 1.3, 0.48, 0], [0.08, 1.3, -0.48, 0]]) box(cart, w, 0.62, d, iron, x, 0.45, z);
+    for (const [x, z] of [[-0.42, 0.45], [0.42, 0.45], [-0.42, -0.45], [0.42, -0.45]]) box(cart, 0.1, 0.24, 0.24, mat("#2a2a2a"), x, 0.04, z);
+    const ores = [B.diamondOre, B.goldOre, B.ironOre, B.coalOre, B.redstoneOre];
+    for (let i = 0; i < 9; i++) box(cart, 0.36, 0.36, 0.36, ores[i % 5], -0.25 + (i % 3) * 0.25, 0.7 + Math.floor(i / 3) * 0.06 + rnd() * 0.1, -0.3 + Math.floor(i / 3) * 0.3, rnd(), rnd(), rnd());
+    lantern(s, -1.6, 2.4, -2.2, 4); lantern(s, 1.6, 2.4, -2.2, 4);
+    guy(s, 6, -1.4, 0, 1.2, 0.7, "stand", { item: holdPick, armR: -0.8 }); guy(s, 1, -2.7, 0, -0.9, 0.7, "wave");
+    grassBlades(s, -14, 14, -2, 9, 1400, { y: h, skip: (x) => Math.abs(x) < 1.2 });
+  },
+};
+
+// 23 · kingdom: an isometric town diorama under construction
+SC["23"] = {
+  title: ["ЦАРСТВО", "СЕРВЕРА"], sub: "СТРОИМ ВМЕСТЕ", accent: "#ffe08a",
+  L: { bg: ["#4f8fe6", "#d8efff", "#9ccaf6"], hemi: ["#e0f0ff", "#4a5a3a", 1.3], key: ["#fff1d6", 2.8, [-12, 20, 10]], area: 18 },
+  cam: [26, 22, 26], look: [0, -1, 0], fov: 30, focus: 41, ap: 0.001, grade: { tint: "#4a90e0", amt: 0.03, sat: 1.12, con: 1.06, vig: 0.35 },
+  build(s, W) {
+    for (let x = -11; x <= 11; x++) for (let z = -11; z <= 11; z++) { W.set(x, -1, z, Math.abs(x) <= 1 || Math.abs(z) <= 1 ? B.path : B.grass); W.set(x, -2, z, B.dirt); W.set(x, -3, z, B.stone); }
+    const house = (x0, z0, w, d, wall, roof, h = 3) => { for (let x = x0; x < x0 + w; x++) for (let z = z0; z < z0 + d; z++) for (let y = 0; y < h; y++) if (x === x0 || z === z0 || x === x0 + w - 1 || z === z0 + d - 1) W.set(x, y, z, y === 0 ? B.cobble : wall); for (let k = 0; k <= Math.ceil(d / 2); k++) for (let x = x0 - 1; x <= x0 + w; x++) { W.set(x, h + k, z0 - 1 + k, roof); W.set(x, h + k, z0 + d - k, roof); } };
+    house(-9, -9, 5, 5, B.plank, B.darkPlank); house(3, -9, 6, 5, B.bricks, B.spruceLog, 4); house(-9, 3, 5, 6, B.sprucePlank, B.bricksStone); house(4, 4, 5, 5, B.birchLog, B.darkPlank);
+    for (let x = 4; x <= 8; x++) for (let y = 0; y < 2; y++) { W.del(x, y + 2, 4); }
+    W.fill(-1, 1, 0, 0, -1, 1, B.bricksStone); W.set(0, 1, 0, B.water); light(s, "#9ad0ff", 4, 0, 2, 0, 5);
+    for (const [x, z] of [[-3, -4], [-3, 7], [9, -3], [3, 9]]) oak(W, x, 0, z, 4);
+    for (let x = 3; x <= 9; x++) box(s, 0.12, 0.6, 0.12, B.plank, x, 0.3, 2.5);
+    guy(s, 2, 0.6, 0, -2.6, 0.4, "walk"); guy(s, 8, -2.6, 0, 1.6, 2.4, "wave"); guy(s, 4, 6.5, 0, 2, -0.6, "stand", { item: holdPick, armR: -1.0 });
+    grassBlades(s, -11, 11, -11, 11, 1300, { skip: (x, z) => Math.abs(x) < 1.6 || Math.abs(z) < 1.6 });
+  },
+};
+
+// 24 · update: a new pickaxe on the anvil, a fresh block descending in a beam
+SC["24"] = {
+  title: ["ОБНОВЛЕНИЕ"], sub: "ЧТО НОВОГО НА СЕРВЕРЕ", accent: "#c4a0ff",
+  L: { bg: ["#100828", "#3a1f6a", "#1f1040"], fog: ["#1f1040", 8, 26], hemi: ["#9a8aff", "#140a24", 0.45], key: ["#c8b8ff", 1.0, [-6, 10, 6]], area: 10 },
+  cam: [3.1, 1.55, 4.4], look: [0, 1.25, -0.2], fov: 38, focus: 5.2, ap: 0.005, grade: { tint: "#8a5ae0", amt: 0.06, sat: 1.15, con: 1.1, vig: 0.5 },
+  build(s, W) {
+    ground(W, -10, 10, -10, 8, 0, { top: B.darkPlank, under: B.darkPlank, depth: 1 });
+    W.fill(-6, 6, 0, 5, -4, -4, (x, y) => (Math.abs(x) % 3 === 0 ? B.spruceLog : B.cobble));
+    const iron = mat("#3a3a42", { metalness: 0.7, roughness: 0.45 });
+    box(s, 1.0, 0.28, 0.8, iron, 0, 0.14, 0); box(s, 0.5, 0.42, 0.4, iron, 0, 0.49, 0); box(s, 1.5, 0.36, 0.62, iron, 0, 0.88, 0);
+    sprite(s, PICK(["#c8fff8", "#4fe0d0", "#1f9d8f"]), { x: 0, y: 1.12, z: 0, p: 0.06, rx: -Math.PI / 2, rz: 0.4, k: 0.25 });
+    particles(s, 70, [-0.8, 0.8], [1.1, 2.4], [-0.4, 0.5], "#ffd060", 0.035, 10); light(s, "#ffc060", 8, 0, 1.6, 0.4, 5);
+    box(s, 0.8, 0.8, 0.8, B.diamond, -1.9, 3.1, -1.6, 0.3, 0.6, 0.2);
+    box(s, 1.1, 7, 1.1, new THREE.MeshBasicMaterial({ color: "#b48cff", transparent: true, opacity: 0.12, depthWrite: false }), -1.9, 3.5, -1.6);
+    light(s, "#b48cff", 18, -1.9, 2.4, -1.2, 8);
+    particles(s, 80, [-2.4, -1.4], [0.2, 6], [-2.1, -1.1], "#d8c0ff", 0.04, 6);
+    guy(s, 9, 1.6, 0, -1.2, -0.5, "stand", { item: holdPick, armR: -2.2, headX: 0.3 });
+    W.set(-4, 0, -3, B.crate); W.set(-4, 1, -3, B.crate); W.set(4, 0, -3, B.bookshelf);
+    lantern(s, 3.2, 2.6, -3.4, 3, "#c8b8ff");
+  },
+};
+
+// 25 · awards: a gold trophy on a red stage under spotlights
+SC["25"] = {
+  title: ["UNISON", "AWARDS"], sub: "ИТОГИ СЕЗОНА", accent: "#ffd23a",
+  L: { bg: ["#14040a", "#5a0f1c", "#2a0610"], fog: ["#2a0610", 8, 28], hemi: ["#ffb0a0", "#140406", 0.35], key: ["#ffe2b0", 0.7, [0, 12, 8]], area: 12 },
+  cam: [0.4, 1.9, 7.2], look: [0, 2.3, 0], fov: 38, focus: 7.0, ap: 0.003, grade: { tint: "#d03050", amt: 0.05, sat: 1.12, con: 1.1, vig: 0.5 },
+  build(s, W) {
+    ground(W, -12, 12, -12, 10, 0, { top: B.darkPlank, under: B.darkPlank, depth: 1 });
+    W.fill(-5, 5, 0, 0, -3, 1, WOOL.red); W.fill(-1, 1, 0, 0, 2, 8, WOOL.red);
+    for (let x = -7; x <= 7; x++) for (let y = 0; y <= 7; y++) W.set(x, y, -5, x % 2 ? WOOL.red : std(tx(T2.wool(["#7a1414", "#8f1d1d", "#a02424"], x + 40))));
+    const gold = std(tx(T2.goldBlock(), 0), { metalness: 0.75, roughness: 0.25, emissive: "#a07010", emissiveIntensity: 0.2 });
+    box(s, 1.2, 0.3, 1.2, gold, 0, 1.15, -1); box(s, 0.35, 0.7, 0.35, gold, 0, 1.65, -1);
+    box(s, 1.3, 0.2, 1.3, gold, 0, 2.1, -1); for (const [w, d, x, z] of [[1.3, 0.16, 0, 0.57], [1.3, 0.16, 0, -0.57], [0.16, 1.3, 0.57, 0], [0.16, 1.3, -0.57, 0]]) box(s, w, 1.0, d, gold, x, 2.6, -1 + z);
+    for (const x of [-0.85, 0.85]) { box(s, 0.16, 0.6, 0.16, gold, x, 2.7, -1); box(s, 0.3, 0.16, 0.16, gold, x * 0.9, 3.0, -1); }
+    box(s, 1.6, 1.0, 1.6, B.quartz, 0, 0.5, -1);
+    for (const x of [-4, 4]) { const sp = new THREE.SpotLight("#fff0d0", 140, 24, 0.35, 0.4, 1.4); sp.position.set(x, 9, 4); sp.target.position.set(0, 1.5, -1); sp.castShadow = true; s.add(sp, sp.target); }
+    guy(s, 7, -2.6, 1, -1.4, 0.3, "cheer"); guy(s, 2, 2.6, 1, -1.4, -0.3, "wave");
+    confetti(s, 400, [[-6, 6], [0.5, 8], [-4, 3]], ["#ffd23a", "#fff0a0", "#ff4a6a", "#ffffff"]);
+  },
+};
+
+// 26 · mods: two players talking over a river, voice rings between them
+SC["26"] = {
+  title: ["УСТАНОВКА", "МОДОВ"], sub: "FABRIC 26.2 · SIMPLE VOICE CHAT", accent: "#62f0ff",
+  L: { bg: ["#04161e", "#1a6a7a", "#0c3a48"], fog: ["#145a6a", 12, 40], hemi: ["#a0f0ff", "#0a1a20", 0.7], key: ["#fff0d8", 2.0, [-8, 12, 8]], area: 14 },
+  cam: [0.6, 2.0, 9.2], look: [0, 1.7, 0], fov: 40, focus: 9.2, grade: { tint: "#20b8d0", amt: 0.05, sat: 1.12, con: 1.08, vig: 0.45 },
+  build(s, W) {
+    ground(W, -16, 16, -20, 10, (x) => (Math.abs(x) < 1.5 ? -1 : 0));
+    for (let z = -20; z <= 10; z++) for (let x = -1; x <= 1; x++) W.set(x, -2, z, B.water);
+    for (const [cx, dir, sk, p] of [[-3.4, 1, 3, "wave"], [3.4, -1, 8, "stand"]]) {
+      guy(s, sk, cx, 0, 0, dir * Math.PI / 2, p);
+      for (let ring = 1; ring <= 3; ring++) for (let a = 0; a < 26; a++) {
+        const t = (a / 26) * Math.PI * 2, r = 0.35 + ring * 0.42;
+        if (Math.cos(t) < -0.2) continue;
+        box(s, 0.08, 0.08, 0.08, glow("#62f0ff", 6 - ring), cx + dir * (0.6 + ring * 0.5), 1.75 + Math.sin(t) * r, Math.cos(t) * r * 0.4);
+      }
+    }
+    light(s, "#62f0ff", 10, 0, 2, 1, 7);
+    oak(W, -8, 0, -6, 5); oak(W, 9, 0, -8, 6, B.birchLog, B.birchLeaf);
+    grassBlades(s, -14, 14, -16, 9, 2000, { skip: (x) => Math.abs(x) < 1.8 });
+    flowers(s, -10, 10, 0, 8, 20, (x) => (Math.abs(x) < 2 ? null : 0));
+  },
+};
+
+// 27 · the End: obsidian pillars with crystals, the portal frame, a dark violet sky
+SC["27"] = {
+  title: ["ОТКРЫТИЕ", "ЭНДА"], sub: "5 ЯНВАРЯ · 18:00", accent: "#d58cff",
+  L: { bg: ["#04010c", "#2a1050", "#120624"], fog: ["#1a0a35", 12, 50], hemi: ["#a08aff", "#0a0614", 0.5], key: ["#d8c8ff", 1.2, [-8, 14, 8]], area: 18 },
+  cam: [6.2, 2.2, 9.6], look: [0, 4.0, -4], fov: 46, focus: 10, grade: { tint: "#8a40e0", amt: 0.06, sat: 1.15, con: 1.1, vig: 0.5 },
+  build(s, W) {
+    ground(W, -20, 20, -30, 10, (x, z) => Math.round(n2(x, z, 11) * 1.1), { top: B.endStone, under: B.endStone, deep: B.endStone });
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
+      if (Math.abs(i) === 2 && Math.abs(j) === 2) continue;
+      if (Math.abs(i) === 2 || Math.abs(j) === 2) { box(s, 1, 0.8, 1, mat("#d9d3a0"), i, 0.4, j); box(s, 0.98, 0.05, 0.98, mat("#3f6d5c"), i, 0.82, j); box(s, 0.32, 0.12, 0.32, glow("#2bd6a0", 2.5), i, 0.9, j); }
+      else box(s, 1, 0.05, 1, glow("#081420", 1.2), i, 0.62, j);
+    }
+    particles(s, 60, [-1.4, 1.4], [0.66, 1.2], [-1.4, 1.4], "#c9f7ff", 0.05, 6); light(s, "#36e6b0", 16, 0, 1.6, 0, 8);
+    for (const [x, z, h] of [[-6, -7, 6], [5, -9, 8], [-11, -13, 9], [10, -15, 7]]) {
+      W.fill(x - 1, x + 1, 0, h, z - 1, z + 1, B.obsidian);
+      box(s, 1.2, 1.2, 1.2, glow("#ff7ad9", 5), x, h + 2.2, z, 0.6, 0.6, 0);
+      box(s, 1.7, 1.7, 1.7, new THREE.MeshBasicMaterial({ color: "#ffb0f0", wireframe: true }), x, h + 2.2, z, 0.2, 0.9, 0.3);
+      light(s, "#ff7ad9", 40, x, h + 2.2, z, 20);
+    }
+    particles(s, 500, [-40, 40], [4, 40], [-60, -14], "#ffffff", 0.08, 3);
+    guy(s, 5, -2.8, 0, 2.0, 0.8, "stand", { item: holdSword(["#c8fff8", "#4fe0d0", "#1f9d8f"]) }); guy(s, 2, 2.4, 0, 2.4, -0.7, "point"); guy(s, 9, 0.2, 0, 3.6, 0.1, "walk");
+  },
+};
+
+// 28 · the Nether: netherrack, a lava lake, crimson trees, a lit portal
+SC["28"] = {
+  title: ["ОТКРЫТИЕ", "НЕЗЕРА"], sub: "26 ДЕКАБРЯ · 18:00", accent: "#ff8a4a",
+  L: { bg: ["#140202", "#6a1a0a", "#3a0806"], fog: ["#4a0f08", 7, 34], hemi: ["#ff8a60", "#140404", 0.55], key: ["#ff9a60", 1.4, [-6, 12, 6]], rim: ["#ff5a20", 1.0, [4, 4, -10]], area: 16 },
+  cam: [3.6, 1.55, 6.2], look: [0.2, 2.2, -2], fov: 40, focus: 7.4, grade: { tint: "#ff4a1a", amt: 0.07, sat: 1.12, con: 1.1, vig: 0.5 },
+  build(s, W) {
+    const h = (x, z) => (Math.hypot(x - 7, z + 9) < 5 ? -1 : Math.round(n2(x, z, 13) * 1.3));
+    ground(W, -20, 20, -30, 10, h, { top: (x, z) => (Math.hypot(x - 7, z + 9) < 5 ? B.lava : rnd() < 0.18 ? B.crimson : rnd() < 0.08 ? B.magma : B.netherrack), under: B.netherrack, deep: B.netherrack });
+    light(s, "#ff6a20", 40, 7, 1, -9, 18);
+    for (let y = 1; y < 12; y++) W.set(11, y, -13, B.lava); light(s, "#ff7a20", 20, 11, 6, -12, 14);
+    // portal
+    for (let i = 0; i < 4; i++) { W.set(-2 + i, 0, -1, B.obsidian); W.set(-2 + i, 4, -1, B.obsidian); }
+    for (let y = 1; y < 4; y++) { W.set(-2, y, -1, B.obsidian); W.set(1, y, -1, B.obsidian); }
+    const sw = (() => { const c = document.createElement("canvas"); c.width = 16; c.height = 24; const x = c.getContext("2d"); for (let j = 0; j < 24; j++) for (let i = 0; i < 16; i++) { const v = (Math.sin(i * 0.9 + j * 0.5) + Math.sin(j * 0.7 - i * 0.4) + 2) / 4; x.fillStyle = `rgb(${110 + v * 100},${30 + v * 50},${190 + v * 65})`; x.fillRect(i, j, 1, 1); } const t = new THREE.CanvasTexture(c); t.magFilter = t.minFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace; return t; })();
+    box(s, 2, 3, 0.1, new THREE.MeshStandardMaterial({ map: sw, emissiveMap: sw, emissive: "#ffffff", emissiveIntensity: 2.6 }), -0.5, 2.5, -1);
+    light(s, "#a65cff", 26, -0.5, 2.5, 0.6, 9);
+    const fungus = (x, z, hh) => { for (let y = 0; y < hh; y++) W.set(x, y + h(x, z), z, B.crimson); for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (Math.abs(dx) + Math.abs(dz) < 4) W.set(x + dx, hh + h(x, z), z + dz, WOOL.red); for (let k = 0; k < 4; k++) box(s, 0.3, 0.3, 0.3, B.glowstone, x - 1.8 + rnd() * 3.6, hh + h(x, z) - 0.2, z - 1.8 + rnd() * 3.6); };
+    fungus(-7, -7, 6); fungus(-12, -14, 8); fungus(3, -16, 7);
+    for (let k = 0; k < 6; k++) W.set(-10 + k * 4, 12, -18 + (k % 2) * 3, B.glowstone);
+    guy(s, 6, 1.8, 0, 1.4, 2.6, "walk"); guy(s, 1, -2.6, 0, 1.6, 2.2, "stand", { item: holdTorch, armR: -1.0 });
+    particles(s, 260, [-14, 14], [0.2, 10], [-18, 4], "#ff8a40", 0.05, 6);
+  },
+};
+
+/* ================= render, grade, layout ================= */
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+function shot(scene, def, W, H, ig) {
+  const SS = 2, w = W * SS, h = H * SS;
+  const look = new THREE.Vector3(...def.look), cam = new THREE.Vector3(...def.cam);
+  if (ig) {
+    const o = def.ig ?? {};
+    if (o.cam) { cam.set(...o.cam); look.set(...o.look); }
+    else { const dir = cam.clone().sub(look); cam.copy(look).add(dir.multiplyScalar(o.back ?? 1.12)); look.y += (o.lift ?? 0.16) * dir.length(); }
+  }
+  const fov = ig ? (def.ig?.fov ?? def.fov + 12) : def.fov;
+  const camera = new THREE.PerspectiveCamera(fov, W / H, 0.1, 400);
+  camera.position.copy(cam); camera.lookAt(look); camera.updateMatrixWorld();
+  renderer.setSize(w, h, false);
+  renderer.toneMappingExposure = def.exposure ?? 1.05;
+  const composer = new EffectComposer(renderer); composer.setPixelRatio(1); composer.setSize(w, h);
+  composer.addPass(new RenderPass(scene, camera));
+  const ao = new GTAOPass(scene, camera, w, h);
+  ao.updateGtaoMaterial({ radius: 0.55, distanceExponent: 1.4, thickness: 1.2, scale: 1.1, samples: 16 });
+  ao.blendIntensity = 0.85;
+  const noBg = (pass) => { const r = pass.render.bind(pass); pass.render = (...a) => { const bg = scene.background; scene.background = null; r(...a); scene.background = bg; }; return pass; };
+  composer.addPass(noBg(ao));
+  const focus = (def.focus ?? cam.distanceTo(look)) * (ig ? (def.ig?.back ?? 1.12) : 1);
+  composer.addPass(noBg(new BokehPass(scene, camera, { focus, aperture: (def.ap ?? 0.0025) * 0.5, maxblur: 0.008 })));
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(w, h), 0.45, 0.6, 0.85));
+  composer.addPass(new OutputPass());
+  composer.render();
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(renderer.domElement, 0, 0, W, H);
+  composer.dispose(); ao.dispose?.();
+  grade(x, W, H, def.grade ?? {});
+  return c;
+}
+function grade(x, W, H, { tint = "#000000", amt = 0, sat = 1.1, con = 1.06, vig = 0.4 }) {
+  const img = x.getImageData(0, 0, W, H), d = img.data;
+  const T = [1, 3, 5].map((i) => parseInt(tint.slice(i, i + 2), 16));
+  for (let p = 0, i = 0; i < d.length; i += 4, p++) {
+    const px = p % W, py = (p / W) | 0, dx = px / W - 0.5, dy = py / H - 0.5, v = 1 - vig * (dx * dx + dy * dy) * 1.6;
+    let r = d[i], g = d[i + 1], b = d[i + 2];
+    const l = 0.299 * r + 0.587 * g + 0.114 * b, sh = 1 - l / 255;
+    r = l + (r - l) * sat; g = l + (g - l) * sat; b = l + (b - l) * sat;
+    r = (r - 128) * con + 128; g = (g - 128) * con + 128; b = (b - 128) * con + 128;
+    r += (T[0] - r) * amt * sh; g += (T[1] - g) * amt * sh; b += (T[2] - b) * amt * sh;
+    d[i] = r * v; d[i + 1] = g * v; d[i + 2] = b * v;
+  }
+  x.putImageData(img, 0, 0);
+}
+function layout(c, def, ig) {
+  const x = c.getContext("2d"), W = c.width, H = c.height;
+  const R = ig ? 900 : 820, gr = x.createRadialGradient(0, 0, 0, 0, 0, R);
+  gr.addColorStop(0, "rgba(0,0,0,.55)"); gr.addColorStop(0.55, "rgba(0,0,0,.22)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+  x.fillStyle = gr; x.fillRect(0, 0, W, H);
+  const gb = x.createLinearGradient(0, H - (ig ? 260 : 200), 0, H); gb.addColorStop(0, "rgba(0,0,0,0)"); gb.addColorStop(1, "rgba(0,0,0,.45)");
+  x.fillStyle = gb; x.fillRect(0, H - (ig ? 260 : 200), W, ig ? 260 : 200);
+  const M0 = ig ? 64 : 56, size0 = ig ? 112 : 88, maxW = ig ? W - 128 : W * 0.56;
+  x.font = `800 ${size0}px Geologica`;
+  const wMax = Math.max(...def.title.map((t) => x.measureText(t).width)), size = wMax > maxW ? Math.floor(size0 * maxW / wMax) : size0;
+  x.font = `800 ${size}px Geologica`; x.textBaseline = "alphabetic"; x.fillStyle = "#ffffff";
+  x.shadowColor = "rgba(0,0,0,.35)"; x.shadowBlur = 18; x.shadowOffsetY = 4;
+  let y = (ig ? 92 : 56) + size * 0.86;
+  for (const t of def.title) { x.fillText(t, M0 - size * 0.03, y); y += size * 0.98; }
+  x.font = `700 ${ig ? 34 : 27}px Geologica`; x.fillStyle = def.accent; x.shadowBlur = 10;
+  x.fillText(def.sub, M0, y - size * 0.98 + (ig ? 62 : 50));
+  x.shadowColor = "transparent";
+  const lh = ig ? 54 : 40, lw = lh * logo.width / logo.height, ly = H - (ig ? 64 : 46) - lh;
+  x.drawImage(logo, M0, ly, lw, lh);
+  x.fillStyle = "rgba(255,255,255,.35)"; x.fillRect(M0 + lw + 18, ly + 6, 2, lh - 12);
+  x.font = `500 ${ig ? 26 : 20}px Geologica`; x.fillStyle = "rgba(255,255,255,.88)";
+  x.fillText("unisonmc.online", M0 + lw + 34, ly + lh * 0.68);
+}
+
+const ids = Object.keys(SC).filter((k) => !only || only.includes(k));
+for (const id of ids) {
+  status.textContent = `rendering ${id}`;
+  const def = SC[id];
+  reseed(id.split("").reduce((a, ch) => a * 31 + ch.charCodeAt(0), 7) & 0xffff);
+  const scene = new THREE.Scene();
+  look(scene, def.L);
+  const W = new World();
+  def.build(scene, W);
+  W.build(scene);
+  for (const [name, ig, w, h] of [[`post-${id}-tg.png`, false, 1280, 720], [`post-${id}-ig.png`, true, 1080, 1350]]) {
+    const c = shot(scene, def, w, h, ig); layout(c, def, ig);
+    await fetch(`/save?name=${name}`, { method: "POST", body: c.toDataURL("image/png") });
+  }
+  scene.traverse((o) => { if (o.isInstancedMesh || (o.isMesh && !o.geometry?.parameters)) o.geometry?.dispose?.(); });
+}
+status.textContent = "done " + ids.length;
+</script>
+</body>
+</html>

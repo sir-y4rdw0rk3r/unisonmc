@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UNISONMC | Скоро открытие</title>
+  <meta name="description" content="Ванильный Minecraft-сервер. Открытие 23 декабря в 18:00. IP: unisonmc.online">
+  <meta property="og:title" content="UNISONMC">
+  <meta property="og:description" content="Ванильный Minecraft-сервер. Открытие 23 декабря в 18:00.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://unisonmc.online/opengraph-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://unisonmc.online/opengraph-image.png">
+  <meta name="theme-color" content="#070b1d">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geologica:wght@400;500&family=Handjet:wght@800&family=Tiny5&display=swap" rel="stylesheet">
+  <style>
+    :root { --accent: #5eead4; --gold: #f5c04a; --muted: #b9bcd4; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body {
+      background: #070b1d;
+      color: #fff;
+      font: 400 17px/1.5 Geologica, system-ui, sans-serif;
+      overflow: hidden;
+    }
+    canvas { position: fixed; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+    main {
+      position: relative; z-index: 1;
+      min-height: 100%;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      text-align: center; padding: 24px 16px 22vh;
+    }
+    .tag {
+      font: 400 clamp(15px, 2.4vw, 20px)/1 Tiny5, monospace;
+      color: var(--gold);
+      border: 2px solid rgba(245, 192, 74, .5);
+      background: rgba(245, 192, 74, .1);
+      padding: 10px 16px;
+      margin-bottom: 22px;
+    }
+    h1 {
+      font: 800 clamp(72px, 17vw, 210px)/.85 Handjet, Tiny5, monospace;
+      text-shadow: 0 8px 0 rgba(0, 0, 0, .45);
+      margin-bottom: 18px;
+    }
+    h1 span { color: var(--accent); }
+    .sub { color: #dfe1f0; font-size: clamp(16px, 2.2vw, 20px); margin-bottom: 28px; }
+    .timer { display: flex; gap: clamp(10px, 3vw, 26px); margin-bottom: 30px; }
+    .timer div { display: flex; flex-direction: column; align-items: center; min-width: 64px; }
+    .timer b { font: 400 clamp(34px, 7vw, 60px)/1 Tiny5, monospace; color: #fff; }
+    .timer span { font-size: 13px; color: var(--muted); margin-top: 6px; }
+    .ip {
+      font: 400 clamp(20px, 4vw, 30px)/1 Tiny5, monospace;
+      background: rgba(5, 6, 14, .85); color: #fff;
+      border: 0; box-shadow: 0 0 0 2px rgba(255, 255, 255, .12);
+      padding: 16px 24px; cursor: pointer; margin-bottom: 8px;
+    }
+    .ip:hover { box-shadow: 0 0 0 2px var(--accent); }
+    .hint { font-size: 13px; color: var(--muted); margin-bottom: 26px; min-height: 1.5em; }
+    .links { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+    .links a {
+      font: 500 16px/1 Geologica, sans-serif; text-decoration: none;
+      padding: 13px 20px; color: #fff;
+      box-shadow: inset 0 -4px 0 rgba(0, 0, 0, .25);
+    }
+    .discord { background: #5865f2; }
+    .tg { background: #229ed9; }
+  </style>
+</head>
+<body>
+  <canvas id="world" aria-hidden="true"></canvas>
+  <main>
+    <p class="tag">СКОРО ОТКРЫТИЕ</p>
+    <h1>UNISON<span>MC</span></h1>
+    <p class="sub">Ванильный Minecraft-сервер</p>
+    <div class="timer" id="timer" aria-label="До открытия">
+      <div><b data-k="d">--</b><span>дней</span></div>
+      <div><b data-k="h">--</b><span>часов</span></div>
+      <div><b data-k="m">--</b><span>минут</span></div>
+      <div><b data-k="s">--</b><span>секунд</span></div>
+    </div>
+    <button class="ip" id="ip">unisonmc.online</button>
+    <p class="hint" id="hint">23 декабря, 18:00 · нажми на адрес, чтобы скопировать</p>
+    <nav class="links">
+      <a class="discord" href="https://discord.gg/efyM7Mu8N" target="_blank" rel="noopener noreferrer">Discord</a>
+      <a class="tg" href="https://t.me/UnisonMC" target="_blank" rel="noopener noreferrer">Telegram</a>
+    </nav>
+  </main>
+
+  <script>
+    // Countdown to 23 Dec 2026, 18:00 UTC+5
+    const target = Date.parse("2026-12-23T18:00:00+05:00");
+    const cells = {};
+    document.querySelectorAll("[data-k]").forEach((el) => (cells[el.dataset.k] = el));
+    const pad = (n) => String(n).padStart(2, "0");
+    function tick() {
+      const d = Math.max(0, target - Date.now());
+      cells.d.textContent = pad(Math.floor(d / 864e5));
+      cells.h.textContent = pad(Math.floor(d / 36e5) % 24);
+      cells.m.textContent = pad(Math.floor(d / 6e4) % 60);
+      cells.s.textContent = pad(Math.floor(d / 1e3) % 60);
+    }
+    tick();
+    setInterval(tick, 1000);
+
+    // Copy the address
+    document.getElementById("ip").addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText("unisonmc.online"); } catch {}
+      const h = document.getElementById("hint");
+      h.textContent = "скопировано";
+      setTimeout(() => (h.textContent = "23 декабря, 18:00 · нажми на адрес, чтобы скопировать"), 1600);
+    });
+
+    // Pixel night sky and a strip of ground
+    const c = document.getElementById("world"), x = c.getContext("2d");
+    let seed = 11;
+    const r = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    const R = {
+      grass: [[51,95,34],[63,118,41],[75,139,49],[90,160,58],[108,181,70],[128,199,82]],
+      dirt: [[71,48,27],[90,61,36],[108,74,45],[126,88,54],[145,102,66],[166,119,79]],
+      stone: [[72,72,77],[90,90,95],[107,107,112],[124,124,129],[142,142,147],[163,163,168]],
+      leaf: [[29,66,23],[37,84,29],[46,102,36],[56,120,43],[68,138,52]],
+      log: [[62,42,23],[77,52,29],[92,63,36],[107,74,43]],
+    };
+    const ORE = { coal: [[20,20,20],[38,38,38],[59,59,59]], iron: [[156,112,88],[212,169,136],[239,212,191]], dia: [[22,128,122],[79,224,203],[216,255,248]] };
+    const pick = (rp, n) => rp[Math.max(0, Math.min(rp.length - 1, Math.floor(n * rp.length)))];
+    function draw() {
+      seed = 11;
+      const W = (c.width = innerWidth), H = (c.height = innerHeight);
+      const g = x.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, "#070b1d"); g.addColorStop(.75, "#2a2470"); g.addColorStop(1, "#3b2a6e");
+      x.fillStyle = g; x.fillRect(0, 0, W, H);
+      for (let i = 0; i < (W * H) / 7000; i++) {
+        x.fillStyle = `rgba(230,235,255,${.35 + r() * .65})`;
+        const s = r() < .12 ? 4 : 2;
+        x.fillRect(Math.floor((r() * W) / 2) * 2, Math.floor((r() * H * .65) / 2) * 2, s, s);
+      }
+      const B = W < 700 ? 32 : 48, P = B / 16;
+      const cols = Math.ceil(W / B) + 1, rows = Math.ceil(H / B) + 1, base = rows - 4;
+      const px = (bx, by, i, j, col) => { x.fillStyle = `rgb(${col})`; x.fillRect(bx * B + i * P, by * B + j * P, P, P); };
+      function block(bx, by, type, ore) {
+        for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) {
+          let col;
+          if (type === "grass") { const drip = 2 + ((bx * 7 + i * 13) % 3); col = j < drip ? pick(R.grass, .3 + r() * .7) : j === drip ? R.grass[0] : pick(R.dirt, r()); }
+          else if (type === "leaf") col = r() < .14 ? [18,42,16] : pick(R.leaf, r());
+          else col = pick(R[type], type === "log" ? Math.sin(i * 1.3) * .3 + .5 + r() * .3 : r());
+          px(bx, by, i, j, col);
+        }
+        if (ore) for (const [sx, sy] of [[3,3],[9,4],[5,9],[11,10]]) for (const [a, b] of [[1,0],[0,1],[1,1],[2,1],[1,2]]) px(bx, by, sx + a, sy + b, ORE[ore][(a + b) % 3]);
+      }
+      const surf = [];
+      for (let cx = 0; cx < cols; cx++) surf.push(base + Math.round(Math.sin(cx * .35) * .8 + Math.sin(cx * .13 + 1) * 1.1));
+      for (let cx = 0; cx < cols; cx++) for (let by = surf[cx]; by < rows; by++) {
+        const d = by - surf[cx], h = r();
+        if (d === 0) block(cx, by, "grass");
+        else if (d < 3) block(cx, by, "dirt");
+        else block(cx, by, "stone", h < .08 ? "coal" : h < .13 ? "iron" : h < .15 ? "dia" : null);
+      }
+      for (const tx of [2, cols - 4]) {
+        const s = surf[tx];
+        for (let k = 1; k <= 4; k++) block(tx, s - k, "log");
+        for (let dx = -2; dx <= 2; dx++) for (const up of [4, 5]) if (!(dx === 0 && up === 4)) block(tx + dx, s - up, "leaf");
+        for (let dx = -1; dx <= 1; dx++) block(tx + dx, s - 6, "leaf");
+      }
+      const v = x.createRadialGradient(W / 2, H * .42, 40, W / 2, H * .42, Math.max(W, H) * .6);
+      v.addColorStop(0, "rgba(8,10,26,.55)"); v.addColorStop(1, "rgba(8,10,26,0)");
+      x.fillStyle = v; x.fillRect(0, 0, W, H);
+    }
+    draw();
+    let t; addEventListener("resize", () => { clearTimeout(t); t = setTimeout(draw, 150); });
+  </script>
+</body>
+</html>
